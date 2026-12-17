@@ -124,7 +124,7 @@ function Row({ value: c, onValue, onRemove }: { value: Condition; onValue: (c: C
   let hint = ""
   if (c.field === "ip.src.country") hint = chosen.length ? chosen.map((v) => (/^[a-z]{2}$/i.test(v) ? country(v.toUpperCase()) : v)).join(", ") : "Kode dua huruf, dipisah koma."
   else if (many && !f.options) hint = "Pisahkan dengan koma."
-  if (c.field.startsWith("ip.src.") && !(c.field === "ip.src.country" ? info.geo_country : info.geo_asn)) hint = "Belum berfungsi karena database GeoIP belum diisi di config.yaml."
+  if (c.field.startsWith("ip.src.") && !(c.field === "ip.src.country" ? info.geo_country : info.geo_asn)) hint = "Belum berfungsi. Aktifkan database GeoIP di halaman Sistem."
 
   return (
     <div className="flex items-start gap-2">

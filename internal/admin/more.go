@@ -26,7 +26,7 @@ func (s *Server) audit(r *http.Request, summary, policy string) {
 	if err != nil {
 		ip = "lokal"
 	}
-	if err := s.events.AddAudit(ip, summary, policy); err != nil {
+	if err := s.events.AddAudit(ip, actor(r).Name, summary, policy); err != nil {
 		slog.Error("gagal mencatat riwayat", "error", err)
 	}
 }
@@ -115,6 +115,28 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendReport sends this week's report with the settings being edited.
+func (s *Server) sendReport(w http.ResponseWriter, r *http.Request) {
+	var cfg policy.Notify
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.engine.SendReport(r.Context(), cfg, time.Now()); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateGeo(w http.ResponseWriter, r *http.Request) {
+	if err := s.geo.Update(r.Context()); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	reply(w, 200, s.geo.Status())
 }
 
 func (s *Server) checkUpstream(w http.ResponseWriter, r *http.Request) {

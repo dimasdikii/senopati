@@ -74,7 +74,7 @@ func setup(t *testing.T, edit func(*policy.Policy)) *fixture {
 	if f.ev, err = events.Open(filepath.Join(dir, "e.db"), 30, 1000); err != nil {
 		t.Fatal(err)
 	}
-	db, _ := geo.Open("", "")
+	db, _ := geo.Open("", "", "")
 	f.sites = cfg.Sites
 	f.e = New(cfg, []byte("test-key"), db, f.ev, noDNS{}, dir)
 	f.apply(edit)

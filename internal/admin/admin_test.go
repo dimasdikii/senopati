@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"senopati/internal/accounts"
 	"senopati/internal/config"
 	"senopati/internal/engine"
 	"senopati/internal/events"
@@ -32,13 +33,14 @@ func server(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, _ := geo.Open("", "")
+	db, _ := geo.Open("", "", "")
 	e := engine.New(cfg, []byte("k"), db, ev, nil, dir)
 	st, err := policy.Open(filepath.Join(dir, "p.yaml"), cfg.Sites, e.Apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(New(cfg, token, filepath.Join(dir, "admin-token"), st, e, ev, db).Handler())
+	acc, _ := accounts.Open(filepath.Join(dir, "users.json"))
+	s := httptest.NewServer(New(cfg, token, filepath.Join(dir, "admin-token"), st, e, ev, db, acc).Handler())
 	t.Cleanup(s.Close)
 	return s
 }

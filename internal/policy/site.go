@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -101,6 +102,20 @@ var (
 	botRE    = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 )
 
+// Redacted returns a copy without the secrets that administrators entered.
+func (p *Policy) Redacted() *Policy {
+	q := *p
+	q.Notify.URL, q.Notify.Token, q.Notify.SMTP.Password = "", "", ""
+	q.Sites = slices.Clone(p.Sites)
+	for i := range q.Sites {
+		if u, err := url.Parse(q.Sites[i].Upstream); err == nil && u.User != nil {
+			u.User = nil
+			q.Sites[i].Upstream = u.String()
+		}
+	}
+	return &q
+}
+
 func (p *Policy) checkExtras() error {
 	if err := errors.Join(
 		between("auto_attack.requests_per_minute", p.AutoAttack.RequestsPerMinute, 10, 100_000_000),
@@ -147,6 +162,19 @@ func (p *Policy) checkExtras() error {
 	case "telegram":
 		if !botRE.MatchString(n.Token) || strings.TrimSpace(n.ChatID) == "" {
 			return errors.New("notifikasi: token bot atau chat ID Telegram tidak valid")
+		}
+	case "email":
+		c := n.SMTP
+		if !domainRE.MatchString(strings.ToLower(c.Host)) || c.Port < 1 || c.Port > 65535 {
+			return errors.New("notifikasi: server atau port email tidak valid")
+		}
+		if len(c.To) == 0 || len(c.To) > 20 {
+			return errors.New("notifikasi: isi 1 sampai 20 alamat penerima")
+		}
+		for _, a := range append([]string{c.From}, c.To...) {
+			if m, err := mail.ParseAddress(a); err != nil || m.Address != a {
+				return fmt.Errorf("notifikasi: alamat email %q tidak valid", a)
+			}
 		}
 	default:
 		return fmt.Errorf("notify.type %q tidak dikenal", n.Type)

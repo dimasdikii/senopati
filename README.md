@@ -27,30 +27,56 @@ Satu binary, tanpa Redis atau database terpisah.
 | Ban otomatis | IP yang berulang kali diblokir ditolak langsung |
 | Banyak situs | Ditambah dan diubah dari dashboard, dengan tingkat keamanan dan mode managed rules sendiri-sendiri |
 | Header dan hotlink | HSTS, nosniff, anti-iframe, Referrer-Policy, sembunyikan identitas server, tolak media yang disematkan situs lain |
-| Notifikasi | Telegram, Discord, Slack, atau webhook saat ada serangan atau ban |
+| Notifikasi | Telegram, email, Discord, Slack, atau webhook saat ada serangan atau ban |
+| Laporan mingguan | Setiap Senin pukul 08.00 waktu server: jumlah request, perbandingan dengan minggu lalu, alasan dan IP teratas |
+| Akun | Satu akun per orang, peran admin atau pemantau, verifikasi dua langkah |
+| GeoIP | Database negara dan ASN diunduh dan diperbarui sendiri setiap bulan, aktifkan di halaman Sistem |
 | Panduan di dashboard | Daftar langkah awal, cek koneksi ke aplikasi, config nginx siap salin, dan penjelasan tiap event |
 | Uji request | Lihat rule mana yang akan menahan sebuah request tanpa mengirimnya |
-| Riwayat | Setiap perubahan tercatat dan bisa dikembalikan |
+| Riwayat | Setiap perubahan tercatat beserta siapa yang mengubah, dan bisa dikembalikan |
 | Pemeriksaan respons | Mencegah pesan error database dan kode sumber bocor (opsional) |
 | Dashboard | Grafik, pencarian event, ekspor CSV, dan semua pengaturan. Tema terang dan gelap, bisa dipakai di HP |
 | Integrasi | API JSON, metrik Prometheus di `/metrics`, log event |
 
 ## Pasang
 
-Butuh Go 1.27 untuk build.
+Untuk server Linux dengan systemd (amd64 atau arm64). Buat paketnya di komputer yang punya Go 1.27:
 
 ```sh
-make build
-sudo install bin/senopati /usr/local/bin/
-sudo install -D -m 644 config.example.yaml /etc/senopati/config.yaml
-sudo nano /etc/senopati/config.yaml          # isi situs pertama: host dan alamat aplikasi
-
-sudo install -m 644 deploy/senopati.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now senopati
+make package                                 # hasil: dist/senopati-linux-<arch>.tar.gz
+scp dist/senopati-linux-amd64.tar.gz user@server:
 ```
 
-Lalu arahkan nginx ke SENOPATI. Contoh lengkap ada di [`deploy/nginx.conf`](deploy/nginx.conf). Bagian yang wajib:
+Lalu di server:
+
+```sh
+tar xzf senopati-linux-amd64.tar.gz
+sudo ./senopati-linux-amd64/install.sh
+```
+
+Installer menanyakan domain dan alamat aplikasi, lalu memasang dan menjalankan layanannya. Nginx tidak disentuh. Contoh config untuk domain Anda disimpan di `/etc/senopati/nginx-contoh.conf`.
+
+- **Perbarui:** jalankan `install.sh` dari paket yang lebih baru. Pengaturan tidak berubah, dan kalau versi baru tidak mau jalan, versi lama dikembalikan.
+- **Hapus:** `sudo ./install.sh --uninstall`. Config dan data tetap disimpan.
+- **Tanpa pertanyaan:** isi `SENOPATI_HOST` dan `SENOPATI_UPSTREAM`.
+
+### Pasang dengan satu perintah
+
+Kalau paketnya bisa diunduh publik, server baru cukup menjalankan:
+
+```sh
+curl -fsSL https://github.com/dimasdikii/senopati/releases/latest/download/install.sh | sudo sh
+```
+
+Perintah ini baru berfungsi setelah repo dibuat publik dan ada rilis. Push tag seperti `v1.0.0` untuk membuat rilis lewat GitHub Actions. Alternatifnya, taruh isi `dist/` di server web Anda dan isi `SENOPATI_URL` dengan alamat HTTPS-nya:
+
+```sh
+curl -fsSL https://contoh.id/senopati/install.sh | sudo SENOPATI_URL=https://contoh.id/senopati sh
+```
+
+### Hubungkan nginx
+
+Arahkan nginx ke SENOPATI. Contoh lengkap ada di [`deploy/nginx.conf`](deploy/nginx.conf). Bagian yang wajib:
 
 ```nginx
 proxy_pass http://127.0.0.1:8923;
@@ -70,7 +96,13 @@ sudo senopati token                          # tampilkan token login
 ssh -L 8924:127.0.0.1:8924 user@server       # dari komputer Anda
 ```
 
-Buka <http://localhost:8924>.
+Buka <http://localhost:8924>, lalu buat akun di halaman **Akun**.
+
+### Akun
+
+- **Admin** bisa mengubah semuanya. **Pemantau** hanya bisa melihat, tanpa rahasia seperti token notifikasi.
+- Aktifkan verifikasi dua langkah di halaman **Akun**, dan simpan kode cadangannya.
+- Token tetap berlaku sebagai kunci darurat dan untuk API (`Authorization: Bearer <token>`). Token punya akses penuh dan tidak melewati verifikasi dua langkah, jadi jaga baik-baik. Ganti di halaman **Sistem** kalau pernah dibagikan.
 
 ### Docker
 
@@ -124,7 +156,7 @@ Urutan pemeriksaan: akses IP, ban, rule kustom, rate limit, bot dan tingkat keam
 - **Challenge menyaring bot murah, bukan semua bot.** Penyerang yang menjalankan browser asli bisa lolos. Rate limit dan managed rules tetap berlaku setelah challenge lolos.
 - **Tidak ada sidik jari TLS (JA3/JA4)**, karena TLS berakhir di nginx.
 - **Penghitung rate limit dan ban ada di memori satu proses.** Keduanya hilang saat restart dan tidak dibagi antar server.
-- **Rule negara dan ASN butuh database GeoIP** (`.mmdb`) yang Anda unduh sendiri.
+- **Lokasi IP adalah perkiraan.** VPN dan jaringan seluler sering terbaca di tempat lain.
 
 ## Ganti branding
 
@@ -142,4 +174,6 @@ cd .. && make ui build
 
 ## Komponen pihak ketiga
 
-Mesin managed rules memakai [Coraza](https://github.com/corazawaf/coraza) dan [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), keduanya berlisensi Apache 2.0. Sertakan teks lisensinya kalau Anda mendistribusikan binary.
+Mesin managed rules memakai [Coraza](https://github.com/corazawaf/coraza) dan [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), keduanya berlisensi Apache 2.0. Teks lisensi semua modul Go ikut di dalam paket (`LISENSI.txt`).
+
+Database GeoIP otomatis berasal dari [DB-IP Lite](https://db-ip.com) dengan lisensi CC BY 4.0. Lisensi itu mewajibkan tautan ke DB-IP di halaman yang menampilkan hasilnya, jadi jangan hapus tautannya dari dashboard.

@@ -150,6 +150,7 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}()
 	go e.watchTraffic(ctx, 10*time.Second)
+	go e.watchReports(ctx)
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {

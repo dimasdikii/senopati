@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps, type ReactNode } from "react"
+import { createContext, use, useId, useState, type ComponentProps, type ReactNode } from "react"
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon, Trash2Icon } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -27,6 +27,18 @@ import type { Action } from "@/lib/api"
 import { ACTIONS, UNITS, unitOf } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
+/** Set on pages whose controls a viewer account may look at but not use. */
+export const ReadOnly = createContext(false)
+function Controls({ children }: { children: ReactNode }) {
+  return use(ReadOnly) ? (
+    <fieldset disabled className="contents">
+      {children}
+    </fieldset>
+  ) : (
+    children
+  )
+}
+
 export function PageHeader({ title, description, children }: { title: string; description?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -34,7 +46,11 @@ export function PageHeader({ title, description, children }: { title: string; de
         <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
         {description && <p className="text-sm text-muted-foreground text-pretty">{description}</p>}
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && (
+        <Controls>
+          <div className="flex flex-wrap items-center gap-2">{children}</div>
+        </Controls>
+      )}
     </div>
   )
 }
@@ -63,8 +79,12 @@ export function Section({
           {action && <CardAction>{action}</CardAction>}
         </CardHeader>
       )}
-      {children && <CardContent>{children}</CardContent>}
-      {footer && <CardFooter className="justify-end gap-2">{footer}</CardFooter>}
+      {children && (
+        <Controls>
+          <CardContent>{children}</CardContent>
+        </Controls>
+      )}
+      {footer && !use(ReadOnly) && <CardFooter className="justify-end gap-2">{footer}</CardFooter>}
     </Card>
   )
 }

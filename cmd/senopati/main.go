@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"senopati/internal/accounts"
 	"senopati/internal/admin"
 	"senopati/internal/brand"
 	"senopati/internal/config"
@@ -163,13 +164,17 @@ func run(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	db, err := geo.Open(cfg.GeoIP.Country, cfg.GeoIP.ASN)
+	db, err := geo.Open(cfg.GeoIP.Country, cfg.GeoIP.ASN, filepath.Join(cfg.DataDir, "geoip"))
 	if err != nil {
 		return fmt.Errorf("geoip: %w", err)
 	}
 	ev, err := events.Open(filepath.Join(cfg.DataDir, "events.db"), cfg.Events.RetentionDays, cfg.Events.MaxRows)
 	if err != nil {
 		return err
+	}
+	acc, err := accounts.Open(filepath.Join(cfg.DataDir, "users.json"))
+	if err != nil {
+		return fmt.Errorf("users.json: %w", err)
 	}
 	eng := engine.New(cfg, []byte(key), db, ev, nil, filepath.Join(cfg.DataDir, "lists"))
 	store, err := policy.Open(policyFile(cfg), cfg.Sites, eng.Apply)
@@ -194,13 +199,14 @@ func run(cfg *config.Config) error {
 		func() { ev.Run(bg) },
 		func() { eng.Run(bg) },
 		func() { store.Watch(bg, 2*time.Second) },
+		func() { db.Run(bg, func() bool { p, _ := store.Get(); return p.GeoIPAuto }) },
 	} {
 		wg.Go(f)
 	}
 
 	logger := slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)
 	waf := &http.Server{Handler: eng, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, ErrorLog: logger}
-	adm := &http.Server{Handler: admin.New(cfg, token, tokenFile, store, eng, ev, db).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, ErrorLog: logger}
+	adm := &http.Server{Handler: admin.New(cfg, token, tokenFile, store, eng, ev, db, acc).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, ErrorLog: logger}
 	failed := make(chan error, 2)
 	go func() { failed <- waf.Serve(front) }()
 	go func() { failed <- adm.Serve(back) }()

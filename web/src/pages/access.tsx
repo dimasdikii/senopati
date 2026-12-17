@@ -86,7 +86,7 @@ function Rules() {
           </TableBody>
         </Table>
       )}
-      {!info.geo_country && <p className="mt-4 text-sm text-muted-foreground">Aturan negara belum berfungsi karena database GeoIP belum diisi di config.yaml.</p>}
+      {!info.geo_country && <p className="mt-4 text-sm text-muted-foreground">Aturan negara belum berfungsi. Aktifkan database GeoIP di halaman Sistem.</p>}
     </Section>
   )
 }

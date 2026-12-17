@@ -47,6 +47,8 @@ type Policy struct {
 	Headers       Headers      `yaml:"headers" json:"headers"`
 	Pages         Pages        `yaml:"pages" json:"pages"`
 	Notify        Notify       `yaml:"notify" json:"notify"`
+	// GeoIPAuto downloads the country and network databases every month.
+	GeoIPAuto bool `yaml:"geoip_auto" json:"geoip_auto"`
 }
 
 // Site maps host names to the application behind them. Empty overrides follow
@@ -89,14 +91,26 @@ type Pages struct {
 }
 
 type Notify struct {
-	Type    string `yaml:"type" json:"type"` // "", discord, slack, telegram or webhook
+	Type    string `yaml:"type" json:"type"` // "", discord, slack, telegram, email or webhook
 	URL     string `yaml:"url" json:"url"`
 	Token   string `yaml:"token" json:"token"`     // Telegram bot token
 	ChatID  string `yaml:"chat_id" json:"chat_id"` // Telegram
+	SMTP    SMTP   `yaml:"smtp,omitempty" json:"smtp"`
 	Bans    bool   `yaml:"bans" json:"bans"`
+	Weekly  bool   `yaml:"weekly" json:"weekly"` // report on Monday morning
 	Attacks bool   `yaml:"attacks" json:"attacks"`
 	// BlockedPerMinute is the number of refused requests that counts as an attack.
 	BlockedPerMinute int `yaml:"blocked_per_minute" json:"blocked_per_minute"`
+}
+
+// SMTP is how to send email.
+type SMTP struct {
+	Host     string   `yaml:"host" json:"host"`
+	Port     int      `yaml:"port" json:"port"`
+	User     string   `yaml:"user" json:"user"`
+	Password string   `yaml:"password" json:"password"`
+	From     string   `yaml:"from" json:"from"`
+	To       []string `yaml:"to" json:"to"`
 }
 
 // Managed configures the OWASP Core Rule Set.
@@ -433,7 +447,7 @@ func Default() *Policy {
 		AutoAttack: AutoAttack{RequestsPerMinute: 6000, Minutes: 15},
 		Hotlink:    Hotlink{Extensions: []string{"jpg", "jpeg", "png", "gif", "webp", "avif", "mp4", "webm"}},
 		Headers:    Headers{HideServer: true},
-		Notify:     Notify{Bans: true, Attacks: true, BlockedPerMinute: 300},
+		Notify:     Notify{Bans: true, Attacks: true, BlockedPerMinute: 300, SMTP: SMTP{Port: 587}},
 		Rules: []Rule{{
 			ID: "sensitive-files", Name: "Blokir akses file sensitif", Enabled: true, Action: Block,
 			Expression: `lower(http.request.uri.path) matches "/(\.git|\.svn|\.hg|\.env[^/]*|\.htpasswd|\.aws|\.ssh)(/|$)" or lower(http.request.uri.path) matches "\.(sql|bak|swp)(\.(gz|zip))?$"`,

@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
-import { api, ApiError, normalize, type Info, type Policy } from "@/lib/api"
+import { api, ApiError, normalize, type Info, type Me, type Policy } from "@/lib/api"
 
 interface Store {
   policy: Policy
   info: Info
+  me: Me
+  admin: boolean
+  refreshMe: () => Promise<void>
   refreshInfo: () => Promise<void>
   /** Applies a change to a copy of the policy and activates it. Throws with a readable message. */
   save: (edit: (p: Policy) => void, message?: string) => Promise<void>
@@ -29,6 +32,7 @@ interface Versioned {
 export function StoreProvider({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
   const [doc, setDoc] = useState<Versioned>()
   const [info, setInfo] = useState<Info>()
+  const [me, setMe] = useState<Me>()
   const [error, setError] = useState("")
 
   const load = useCallback(async () => {
@@ -36,13 +40,14 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     setDoc({ revision: d.revision, policy: normalize(d.policy) })
   }, [])
   const refreshInfo = useCallback(async () => setInfo(await api<Info>("status")), [])
+  const refreshMe = useCallback(async () => setMe(await api<Me>("me")), [])
 
   useEffect(() => {
-    Promise.all([load(), refreshInfo()]).catch((e: Error) => setError(e.message))
-  }, [load, refreshInfo])
+    Promise.all([load(), refreshInfo(), refreshMe()]).catch((e: Error) => setError(e.message))
+  }, [load, refreshInfo, refreshMe])
 
   if (error) return <p className="p-10 text-center text-muted-foreground">Gagal memuat: {error}</p>
-  if (!doc || !info) return fallback
+  if (!doc || !info || !me) return fallback
 
   const save: Store["save"] = async (edit, message = "Tersimpan dan langsung aktif.") => {
     const next = structuredClone(doc.policy)
@@ -62,7 +67,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   }
   const quick: Store["quick"] = (edit, message) => save(edit, message).catch((e: Error) => void toast.error(e.message))
 
-  return <Context value={{ policy: doc.policy, info, refreshInfo, save, quick }}>{children}</Context>
+  return <Context value={{ policy: doc.policy, info, me, admin: me.role === "admin", refreshMe, refreshInfo, save, quick }}>{children}</Context>
 }
 
 /** A local copy of part of the policy, reset whenever the saved value changes. */
