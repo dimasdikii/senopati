@@ -1,8 +1,18 @@
 <p align="center"><img src="internal/brand/assets/logo.png" width="120" alt=""></p>
 
-# SENOPATI
+<h1 align="center">SENOPATI</h1>
 
-Web Application Firewall yang dipasang di belakang nginx. Setiap request diperiksa dulu sebelum sampai ke aplikasi.
+<p align="center">
+  Web Application Firewall untuk situs di belakang nginx.<br>
+  <a href="https://senopati.id">senopati.id</a> ·
+  <a href="#mulai-cepat">Mulai cepat</a> ·
+  <a href="#fitur">Fitur</a> ·
+  <a href="#api">API</a>
+</p>
+
+![Dashboard SENOPATI: jumlah request, grafik request yang dihentikan, alasan dan IP teratas](docs/ringkasan.png)
+
+SENOPATI memeriksa setiap request sebelum sampai ke aplikasi Anda. Serangan seperti SQL injection dan XSS diblokir, bot disaring, dan trafik berlebihan dibatasi. Semuanya diatur dari dashboard, tanpa mengubah kode aplikasi.
 
 ```
 pengunjung ──HTTPS──▶ nginx ──▶ SENOPATI ──▶ aplikasi
@@ -10,133 +20,118 @@ pengunjung ──HTTPS──▶ nginx ──▶ SENOPATI ──▶ aplikasi
                                    └─ dashboard (127.0.0.1:8924)
 ```
 
-Satu binary, tanpa Redis atau database terpisah.
+Programnya satu file, tanpa Redis atau server database terpisah.
 
-## Fitur
+## Mulai cepat
 
-| Fitur | Keterangan |
-|---|---|
-| Halaman pembuka | Setiap browser melihat "Protected by SENOPATI" dulu sebelum masuk ke situs. Tidak bisa dimatikan |
-| Managed rules | OWASP Core Rule Set 4: SQL injection, XSS, LFI, RCE, Log4Shell, scanner. Mode blokir, catat saja, atau mati, dan tiap kelompok rule bisa dimatikan sendiri |
-| Rule kustom | Dibuat lewat form, atau ditulis dengan bahasa ekspresi yang mengikuti Cloudflare. Aksinya blokir, challenge, catat, lewati, izinkan |
-| Rate limit | Sliding window per IP, host, path, header, cookie, negara, ASN. Bisa menghitung respons tertentu saja (misalnya login gagal) |
-| Bot | Skor 1 sampai 99, verifikasi Googlebot dan lainnya lewat reverse DNS, kontrol crawler AI |
-| Challenge | Proof of work di browser, seperti Anubis. Izin terikat ke IP, browser, dan host |
-| Mode sedang diserang | Satu tombol, atau otomatis saat trafik melonjak. Semua klien harus lolos challenge |
-| Akses IP | Izinkan atau blokir IP, CIDR, ASN, negara. List IP bisa diambil dari URL |
-| Ban otomatis | IP yang berulang kali diblokir ditolak langsung |
-| Banyak situs | Ditambah dan diubah dari dashboard, dengan tingkat keamanan dan mode managed rules sendiri-sendiri |
-| Header dan hotlink | HSTS, nosniff, anti-iframe, Referrer-Policy, sembunyikan identitas server, tolak media yang disematkan situs lain |
-| Notifikasi | Telegram, email, Discord, Slack, atau webhook saat ada serangan atau ban |
-| Laporan mingguan | Setiap Senin pukul 08.00 waktu server: jumlah request, perbandingan dengan minggu lalu, alasan dan IP teratas |
-| Akun | Satu akun per orang, peran admin atau pemantau, verifikasi dua langkah |
-| GeoIP | Database negara dan ASN diunduh dan diperbarui sendiri setiap bulan, aktifkan di halaman Sistem |
-| Panduan di dashboard | Daftar langkah awal, cek koneksi ke aplikasi, config nginx siap salin, dan penjelasan tiap event |
-| Uji request | Lihat rule mana yang akan menahan sebuah request tanpa mengirimnya |
-| Riwayat | Setiap perubahan tercatat beserta siapa yang mengubah, dan bisa dikembalikan |
-| Pemeriksaan respons | Mencegah pesan error database dan kode sumber bocor (opsional) |
-| Dashboard | Grafik, pencarian event, ekspor CSV, dan semua pengaturan. Tema terang dan gelap, bisa dipakai di HP |
-| Integrasi | API JSON, metrik Prometheus di `/metrics`, log event |
+Butuh server Linux dengan systemd (amd64 atau arm64) dan nginx.
 
-## Pasang
-
-Untuk server Linux dengan systemd (amd64 atau arm64). Buat paketnya di komputer yang punya Go 1.27:
-
-```sh
-make package                                 # hasil: dist/senopati-linux-<arch>.tar.gz
-scp dist/senopati-linux-amd64.tar.gz user@server:
-```
-
-Lalu di server:
-
-```sh
-tar xzf senopati-linux-amd64.tar.gz
-sudo ./senopati-linux-amd64/install.sh
-```
-
-Installer menanyakan domain dan alamat aplikasi, lalu memasang dan menjalankan layanannya. Nginx tidak disentuh. Contoh config untuk domain Anda disimpan di `/etc/senopati/nginx-contoh.conf`.
-
-- **Perbarui:** jalankan `install.sh` dari paket yang lebih baru. Pengaturan tidak berubah, dan kalau versi baru tidak mau jalan, versi lama dikembalikan.
-- **Hapus:** `sudo ./install.sh --uninstall`. Config dan data tetap disimpan.
-- **Tanpa pertanyaan:** isi `SENOPATI_HOST` dan `SENOPATI_UPSTREAM`.
-
-### Pasang dengan satu perintah
-
-Kalau paketnya bisa diunduh publik, server baru cukup menjalankan:
+**1. Pasang**
 
 ```sh
 curl -fsSL https://github.com/dimasdikii/senopati/releases/latest/download/install.sh | sudo sh
 ```
 
-Perintah ini baru berfungsi setelah repo dibuat publik dan ada rilis. Push tag seperti `v1.0.0` untuk membuat rilis lewat GitHub Actions. Alternatifnya, taruh isi `dist/` di server web Anda dan isi `SENOPATI_URL` dengan alamat HTTPS-nya:
+Installer menanyakan domain dan alamat aplikasi, memeriksa checksum unduhan, lalu menjalankan layanannya. Config nginx Anda tidak diubah.
 
-```sh
-curl -fsSL https://contoh.id/senopati/install.sh | sudo SENOPATI_URL=https://contoh.id/senopati sh
-```
-
-### Hubungkan nginx
-
-Arahkan nginx ke SENOPATI. Contoh lengkap ada di [`deploy/nginx.conf`](deploy/nginx.conf). Bagian yang wajib:
+**2. Arahkan nginx ke SENOPATI**
 
 ```nginx
-proxy_pass http://127.0.0.1:8923;
-proxy_set_header Host $host;
-proxy_set_header X-Real-IP $remote_addr;
-proxy_set_header X-Forwarded-Proto $scheme;
+location / {
+    proxy_pass http://127.0.0.1:8923;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
 ```
 
-Tanpa `X-Real-IP`, semua pengunjung terlihat sebagai satu IP dan rate limit akan salah sasaran.
+Contoh lengkap untuk domain Anda, termasuk WebSocket, ada di `/etc/senopati/nginx-contoh.conf`.
 
-Pastikan aplikasi hanya bisa dihubungi dari server itu sendiri (dengarkan di `127.0.0.1`). Kalau port aplikasi terbuka ke internet, penyerang tinggal melewati WAF.
+> [!IMPORTANT]
+> Aplikasi harus hanya bisa dihubungi dari server itu sendiri, misalnya mendengarkan di `127.0.0.1`. Kalau port-nya terbuka ke internet, penyerang bisa melewati WAF.
 
-### Buka dashboard
+**3. Buka dashboard**
 
 ```sh
-sudo senopati token                          # tampilkan token login
-ssh -L 8924:127.0.0.1:8924 user@server       # dari komputer Anda
+sudo senopati token                          # di server: token untuk masuk pertama kali
+ssh -L 8924:127.0.0.1:8924 user@server       # di komputer Anda: jalur ke dashboard
 ```
 
-Buka <http://localhost:8924>, lalu buat akun di halaman **Akun**.
+Buka <http://localhost:8924>, masuk dengan token, lalu buat akun di halaman **Akun**. Halaman **Ringkasan** menunjukkan langkah yang masih perlu dibereskan.
 
-### Akun
+## Fitur
 
-- **Admin** bisa mengubah semuanya. **Pemantau** hanya bisa melihat, tanpa rahasia seperti token notifikasi.
-- Aktifkan verifikasi dua langkah di halaman **Akun**, dan simpan kode cadangannya.
-- Token tetap berlaku sebagai kunci darurat dan untuk API (`Authorization: Bearer <token>`). Token punya akses penuh dan tidak melewati verifikasi dua langkah, jadi jaga baik-baik. Ganti di halaman **Sistem** kalau pernah dibagikan.
+**Perlindungan**
 
-### Docker
+| Fitur | Keterangan |
+|---|---|
+| Managed rules | OWASP Core Rule Set 4 untuk SQL injection, XSS, LFI, RCE, Log4Shell, dan scanner. Bisa memblokir atau mencatat saja |
+| Rule kustom | Dibuat lewat form atau ditulis sebagai ekspresi. Aksi: blokir, challenge, catat, lewati, izinkan |
+| Rate limit | Per IP, host, path, header, cookie, negara, atau ASN. Bisa menghitung respons tertentu saja, misalnya login gagal |
+| Bot | Skor 1 sampai 99, verifikasi mesin pencari lewat reverse DNS, dan kontrol crawler AI |
+| Challenge | Proof of work di browser, tanpa CAPTCHA |
+| Mode sedang diserang | Satu tombol, atau otomatis saat trafik melonjak |
+| Akses IP | Izinkan atau blokir IP, CIDR, ASN, dan negara. List IP bisa diambil dari URL |
+| Ban otomatis | IP yang berulang kali diblokir ditolak langsung |
+| Header dan hotlink | HSTS, nosniff, anti-iframe, dan penolakan gambar atau video yang disematkan situs lain |
+| Pemeriksaan respons | Mencegah pesan error database dan kode sumber bocor (opsional) |
 
-```sh
-docker build -t senopati .
-docker run -d --network host -v ./config.yaml:/etc/senopati/config.yaml:ro -v senopati:/var/lib/senopati senopati
-```
+**Pengelolaan**
 
-## Halaman pembuka
+| Fitur | Keterangan |
+|---|---|
+| Banyak situs | Tiap situs punya tingkat keamanan dan mode managed rules sendiri |
+| Event | Alasan setiap request dihentikan, pencarian, dan ekspor CSV |
+| Uji request | Lihat rule yang akan menahan sebuah request tanpa mengirimnya |
+| Akun | Peran admin dan pemantau, dengan verifikasi dua langkah |
+| Riwayat | Siapa mengubah apa, dan setiap perubahan bisa dikembalikan |
+| Notifikasi | Telegram, email, Discord, Slack, atau webhook, ditambah laporan mingguan |
+| GeoIP | Database negara dan ASN yang diperbarui otomatis setiap bulan |
+| Integrasi | API JSON dan metrik Prometheus |
 
-Kunjungan pertama setiap browser menampilkan logo dan tulisan "Protected by SENOPATI" sekitar 1,5 sampai 2 detik, sambil memeriksa browser di latar belakang. Setelah itu pengunjung diteruskan ke halaman yang dituju dan tidak melihatnya lagi selama sehari. Lamanya bisa diubah di **Bot & serangan**, tapi halamannya tidak bisa dimatikan.
+| Penjelasan event | Pembuat rule |
+|---|---|
+| ![Detail event SQL injection dengan rule yang cocok](docs/event.png) | ![Form untuk membuat rule kustom](docs/rule.png) |
 
-Yang perlu diketahui:
+## Cara kerja
 
-- Pengunjung harus mengaktifkan JavaScript dan cookie.
-- Mesin pencari, bot lain, aplikasi mobile, API, webhook, gambar, dan request POST tidak melihat halaman ini. Mereka tetap diperiksa oleh aturan lainnya.
-- Status HTTP-nya 403, supaya tidak tersimpan di cache atau dikira isi situs. Alat pemantau yang menyamar sebagai browser perlu diubah user agent-nya.
+Pemeriksaan berjalan berurutan dan berhenti begitu request ditolak:
+
+1. Akses IP dan ban
+2. Rule kustom
+3. Rate limit
+4. Bot dan tingkat keamanan
+5. Managed rules
+6. Halaman pembuka
+
+### Halaman pembuka
+
+![Halaman pembuka bertuliskan Protected by SENOPATI](docs/halaman-pembuka.png)
+
+Pada kunjungan pertama, browser melihat halaman ini sekitar 1,5 sampai 2 detik sambil diperiksa di latar belakang. Setelah itu pengunjung diteruskan ke halaman yang dituju, dan tidak melihatnya lagi selama sehari. Masa berlakunya bisa diubah di **Bot & serangan**.
+
+- Pengunjung perlu mengaktifkan JavaScript dan cookie.
+- Mesin pencari, aplikasi mobile, API, webhook, gambar, dan request POST tidak melihat halaman ini. Mereka tetap diperiksa oleh aturan lainnya.
+- Status HTTP-nya 403, supaya tidak tersimpan di cache atau dikira isi situs. Browser otomatis untuk pemantauan perlu diizinkan di **Akses IP**.
 
 ## Minggu pertama
+
+Aplikasi yang berbeda punya request sah yang berbeda, jadi amati dulu sebelum memblokir:
 
 1. Set **Managed rules** ke **Catat saja**.
 2. Buka halaman **Event** dan cari request sah yang ikut tercatat.
 3. Buka event-nya, klik **Ini salah blokir**, lalu simpan. Hanya rule penyebabnya yang dilewati, dan hanya di halaman itu.
-4. Pindahkan ke **Blokir**.
+4. Setelah beberapa hari, pindahkan ke **Blokir**.
 
 Yang sering perlu pengecualian:
 
 - **Editor konten dan CMS**, karena HTML yang dikirim mirip XSS.
-- **Upload dengan `Content-Type: application/octet-stream`**, yang ditolak CRS (rule 920420).
-- **Webhook dan API untuk server lain**, kalau tingkat keamanan Sedang ke atas, karena mereka tidak bisa menjalankan JavaScript.
+- **Upload dengan `Content-Type: application/octet-stream`**, yang ditolak rule 920420.
+- **Webhook dan API untuk server lain** pada tingkat keamanan Sedang ke atas, karena mereka tidak bisa menjalankan JavaScript.
 
-## Rule kustom
+## Ekspresi rule
 
-Sebagian besar rule cukup dibuat lewat form di dashboard. Untuk syarat yang lebih rumit, klik **Tulis sebagai ekspresi**:
+Sebagian besar rule cukup dibuat lewat form. Untuk syarat yang lebih rumit, klik **Tulis sebagai ekspresi**:
 
 ```
 http.request.uri.path contains "/admin" and not ip.src in {203.0.113.0/24}
@@ -146,34 +141,137 @@ ip.src in $daftar_hitam
 any(http.request.headers["x-api-key"][*] eq "rahasia")
 ```
 
-Path dinormalisasi dulu, jadi `/%61dmin` dan `//x/../admin` tetap terbaca `/admin`. Daftar field ada di form rule pada dashboard.
+Path dinormalisasi dulu, jadi `/%61dmin` dan `//x/../admin` tetap terbaca `/admin`. Daftar field ada di form rule.
 
-Urutan pemeriksaan: akses IP, ban, rule kustom, rate limit, bot dan tingkat keamanan, lalu managed rules. Halaman pembuka tampil setelah semuanya lolos.
+## Konfigurasi
+
+Pengaturan dasar ada di `/etc/senopati/config.yaml` dan butuh restart setelah diubah. Aturan keamanan diatur lewat dashboard dan langsung berlaku.
+
+| Kunci | Bawaan | Kegunaan |
+|---|---|---|
+| `listen` | `127.0.0.1:8923` | Alamat untuk nginx, bisa juga unix socket |
+| `admin_listen` | `127.0.0.1:8924` | Alamat dashboard. Jangan dibuka ke internet |
+| `data_dir` | `/var/lib/senopati` | Database event, aturan, akun, dan secret |
+| `trusted_proxies` | loopback | Proxy yang dipercaya menyebutkan IP pengunjung |
+| `client_ip_header` | `X-Real-IP` | Header berisi IP pengunjung |
+| `sites` | | Situs awal. Setelah situs disimpan lewat dashboard, daftar di dashboard yang berlaku |
+| `events.retention_days` | `30` | Lama event disimpan |
+
+Contoh lengkap dengan penjelasan ada di [`config.example.yaml`](config.example.yaml). Periksa hasil suntingan dengan `sudo senopati check`, lalu jalankan `sudo systemctl restart senopati`.
+
+## Perawatan
+
+**Perbarui:** jalankan lagi perintah pemasangan. Pengaturan tidak berubah, dan kalau versi baru gagal berjalan, versi lama dikembalikan.
+
+**Cadangkan:** dashboard bisa mengekspor aturan di halaman **Sistem**. Untuk mencadangkan semuanya, termasuk akun dan event:
+
+```sh
+sudo systemctl stop senopati
+sudo tar czf senopati-cadangan.tar.gz /etc/senopati /var/lib/private/senopati
+sudo systemctl start senopati
+```
+
+Berkas itu berisi secret, jadi simpan di tempat aman.
+
+**Lupa password atau kehilangan HP:** pilih **Tidak bisa masuk? Pakai token** di halaman login, masuk dengan hasil `sudo senopati token`, lalu ubah akunnya di halaman **Akun**.
+
+**Hapus:** kembalikan nginx ke aplikasi dulu, lalu jalankan perintah ini. Config dan data tetap disimpan.
+
+```sh
+curl -fsSL https://github.com/dimasdikii/senopati/releases/latest/download/install.sh | sudo sh -s -- --uninstall
+```
+
+### Pemecahan masalah
+
+| Gejala | Yang diperiksa |
+|---|---|
+| 502 dari nginx | `systemctl status senopati` dan `journalctl -u senopati` |
+| Semua pengunjung terlihat sebagai satu IP | Header `X-Real-IP` di nginx, dan `trusted_proxies` kalau nginx ada di server lain |
+| Upload besar ditolak | Samakan `client_max_body_size` di nginx dengan **Batas body** di **Managed rules** |
+| Pengunjung sah terblokir | Cari ID request dari halaman blokir di **Event**, lalu klik **Ini salah blokir** |
+
+## API
+
+Data dan pengaturan di dashboard juga tersedia lewat API. Kirim token di header `Authorization`:
+
+```sh
+TOKEN=$(sudo senopati token)
+API=http://127.0.0.1:8924
+
+curl -H "Authorization: Bearer $TOKEN" "$API/api/overview?range=24h"           # 1h, 24h, 7d, 30d
+curl -H "Authorization: Bearer $TOKEN" "$API/api/events?action=block&hours=24"
+curl -H "Authorization: Bearer $TOKEN" "$API/api/events.csv?q=203.0.113.8"
+curl -H "Authorization: Bearer $TOKEN" "$API/metrics"                          # format Prometheus
+curl "$API/healthz"                                                            # tanpa token
+```
+
+Token punya akses penuh dan tidak melewati verifikasi dua langkah. Ganti di halaman **Sistem** kalau pernah dibagikan.
+
+Aplikasi Anda juga menerima dua header di setiap request: `X-Senopati-Ray` (ID request, sama dengan yang ada di **Event**) dan `X-Senopati-Bot-Score`.
+
+## Cara pasang lain
+
+### Docker
+
+```sh
+git clone https://github.com/dimasdikii/senopati.git && cd senopati
+cp config.example.yaml config.yaml           # isi domain dan alamat aplikasi
+docker build -t senopati .
+docker run -d --name senopati --restart unless-stopped --network host \
+  -v ./config.yaml:/etc/senopati/config.yaml:ro \
+  -v senopati:/var/lib/senopati senopati
+docker exec senopati /senopati token
+```
+
+### Tanpa akses internet di server
+
+Unduh `senopati-linux-amd64.tar.gz` dari [halaman rilis](https://github.com/dimasdikii/senopati/releases), salin ke server, lalu:
+
+```sh
+tar xzf senopati-linux-amd64.tar.gz
+sudo ./senopati-linux-amd64/install.sh
+```
+
+Untuk pemasangan tanpa pertanyaan, isi `SENOPATI_HOST` dan `SENOPATI_UPSTREAM`:
+
+```sh
+sudo SENOPATI_HOST=example.com SENOPATI_UPSTREAM=http://127.0.0.1:3000 ./senopati-linux-amd64/install.sh
+```
 
 ## Batasan
 
-- **Bukan pengganti jaringan Cloudflare.** Serangan volumetrik yang memenuhi bandwidth harus ditahan oleh penyedia server atau jaringan di depannya. Tidak ada CDN.
-- **Challenge menyaring bot murah, bukan semua bot.** Penyerang yang menjalankan browser asli bisa lolos. Rate limit dan managed rules tetap berlaku setelah challenge lolos.
-- **Tidak ada sidik jari TLS (JA3/JA4)**, karena TLS berakhir di nginx.
-- **Penghitung rate limit dan ban ada di memori satu proses.** Keduanya hilang saat restart dan tidak dibagi antar server.
+- **Serangan yang memenuhi bandwidth** harus ditahan oleh penyedia server atau jaringan di depannya. SENOPATI bukan CDN.
+- **Challenge menyaring bot sederhana, bukan semua bot.** Penyerang yang menjalankan browser asli bisa lolos, tapi rate limit dan managed rules tetap berlaku untuknya.
+- **Sidik jari TLS (JA3/JA4) tidak tersedia**, karena TLS berakhir di nginx.
+- **Penghitung rate limit dan ban ada di memori.** Keduanya hilang saat restart dan tidak dibagi antar server.
 - **Lokasi IP adalah perkiraan.** VPN dan jaringan seluler sering terbaca di tempat lain.
 
-## Ganti branding
+## Pengembangan
 
-Nama, cookie, dan header ada di [`internal/brand/brand.go`](internal/brand/brand.go), logo di `internal/brand/assets/`. Warna halaman challenge ada di `internal/engine/pages/style.css`, warna dashboard di `web/src/index.css`.
-
-## Mengubah dashboard
-
-Kode dashboard ada di `web/`, dibuat dengan React, Tailwind, dan [shadcn/ui](https://ui.shadcn.com). Hasil build-nya ikut di-commit, jadi `make build` tidak butuh Node.
+Butuh Go 1.27. Node hanya diperlukan untuk mengubah dashboard, karena hasil build-nya ikut disimpan di repo.
 
 ```sh
-cd web && npm ci
-npm run dev        # pengembangan, meneruskan /api ke SENOPATI di 127.0.0.1:8924
-cd .. && make ui build
+make build                # bin/senopati
+make package              # paket rilis di dist/
+make test                 # semua tes, jalankan npm ci di web/ dulu
+
+cd web && npm ci          # sekali saja
+npm run dev               # dashboard dengan muat ulang otomatis, memakai SENOPATI di 127.0.0.1:8924
+cd .. && make ui build    # dashboard baru, lalu binary-nya
 ```
+
+| Folder | Isi |
+|---|---|
+| `cmd/senopati` | Program utama |
+| `internal/engine` | Urutan pemeriksaan, halaman pembuka, dan proxy |
+| `internal/expr` | Bahasa ekspresi rule |
+| `internal/managed` | OWASP Core Rule Set |
+| `internal/admin` | API dashboard |
+| `web` | Dashboard: React, Tailwind, shadcn/ui |
+| `deploy` | Installer, unit systemd, contoh nginx |
 
 ## Komponen pihak ketiga
 
-Mesin managed rules memakai [Coraza](https://github.com/corazawaf/coraza) dan [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), keduanya berlisensi Apache 2.0. Teks lisensi semua modul Go ikut di dalam paket (`LISENSI.txt`).
+Managed rules memakai [Coraza](https://github.com/corazawaf/coraza) dan [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), keduanya berlisensi Apache 2.0. Teks lisensi modul Go disertakan di setiap paket rilis (`LISENSI.txt`).
 
-Database GeoIP otomatis berasal dari [DB-IP Lite](https://db-ip.com) dengan lisensi CC BY 4.0. Lisensi itu mewajibkan tautan ke DB-IP di halaman yang menampilkan hasilnya, jadi jangan hapus tautannya dari dashboard.
+Database GeoIP otomatis berasal dari [DB-IP Lite](https://db-ip.com) dengan lisensi CC BY 4.0, yang mewajibkan tautan ke DB-IP di halaman yang menampilkan hasilnya.
