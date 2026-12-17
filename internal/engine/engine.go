@@ -139,6 +139,8 @@ type request struct {
 	skip   map[string]bool
 	tx     *managed.Tx
 	onResp []func(status int)
+
+	refused bool // the response was withheld
 }
 
 type ctxKey struct{}
@@ -215,8 +217,10 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.page(w, r, page{Status: http.StatusNotFound, Kind: "nosite", Ray: ray})
 		return
 	}
-	e.events.Count(events.Allowed)
 	e.proxies[site].ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, rq)))
+	if !rq.refused {
+		e.events.Count(events.Allowed)
+	}
 }
 
 // origin determines who the visitor is. Only trusted proxies may tell.
@@ -480,6 +484,7 @@ func (e *Engine) finding(rq *request, res *managed.Result) *verdict {
 
 // refuse answers a request that is not forwarded.
 func (e *Engine) refuse(w http.ResponseWriter, rq *request, v *verdict) {
+	rq.refused = true
 	if v.action == policy.Challenge {
 		e.events.Count(events.Challenged)
 		e.record(rq, v)

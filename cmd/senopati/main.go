@@ -147,6 +147,7 @@ func listen(addr string) (net.Listener, error) {
 }
 
 func run(cfg *config.Config) error {
+	syscall.Umask(0o077) // the database holds visitor addresses
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}

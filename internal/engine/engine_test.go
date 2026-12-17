@@ -170,6 +170,11 @@ func TestManagedRules(t *testing.T) {
 	if err != nil || len(list) < 8 {
 		t.Fatalf("%d managed events, err %v", len(list), err)
 	}
+	for _, e := range list {
+		if strings.Contains(e.RuleName, "Enabling body inspection") {
+			t.Errorf("setup rule reported as the reason for %s", e.Path)
+		}
+	}
 	if !strings.Contains(string(list[0].Detail), `"matches"`) {
 		t.Errorf("event lacks detail: %s", list[0].Detail)
 	}
