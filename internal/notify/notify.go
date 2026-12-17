@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,6 +68,9 @@ func (n *Notifier) Send(ctx context.Context, cfg policy.Notify, kind, text strin
 	case "telegram":
 		target = n.telegram + "/bot" + cfg.Token + "/sendMessage"
 		body = map[string]any{"chat_id": cfg.ChatID, "text": full}
+	case "email":
+		subject, _, _ := strings.Cut(full, "\n")
+		return email(ctx, cfg.SMTP, subject, text)
 	case "webhook":
 		body = map[string]any{"source": brand.Slug, "event": kind, "message": text, "time": time.Now().UTC().Format(time.RFC3339)}
 	default:

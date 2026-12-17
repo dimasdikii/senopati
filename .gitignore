@@ -12,6 +12,7 @@
 *.key
 *.mmdb
 admin-token
+users.json
 .env
 .claude/settings.local.json
 

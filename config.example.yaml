@@ -24,7 +24,8 @@ sites:
   # - hosts: ["*"]                      # semua host lain
   #   upstream: http://127.0.0.1:8080
 
-# Opsional, untuk rule negara dan ASN. Format MaxMind (.mmdb).
+# Opsional. GeoIP biasanya cukup diaktifkan di dashboard, halaman Sistem. Isi ini
+# hanya kalau ingin memakai database sendiri dalam format MaxMind (.mmdb).
 # geoip:
 #   country_db: /var/lib/GeoIP/GeoLite2-Country.mmdb
 #   asn_db: /var/lib/GeoIP/GeoLite2-ASN.mmdb

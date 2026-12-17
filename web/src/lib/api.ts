@@ -42,11 +42,13 @@ export interface IPList {
   refresh_hours: number
 }
 export interface Notify {
-  type: "" | "discord" | "slack" | "telegram" | "webhook"
+  type: "" | "discord" | "slack" | "telegram" | "webhook" | "email"
   url: string
   token: string
   chat_id: string
+  smtp: { host: string; port: number; user: string; password: string; from: string; to: string[] }
   bans: boolean
+  weekly: boolean
   attacks: boolean
   blocked_per_minute: number
 }
@@ -75,6 +77,7 @@ export interface Policy {
   headers: { hsts: boolean; no_sniff: boolean; frame_options: string; referrer_policy: string; hide_server: boolean }
   pages: { message: string; contact: string }
   notify: Notify
+  geoip_auto: boolean
 }
 export interface Info {
   brand: string
@@ -83,6 +86,7 @@ export interface Info {
   uptime: number
   geo_country: boolean
   geo_asn: boolean
+  geoip: { managed: boolean; month: string; error: string }
   lists: { name: string; entries: number; updated?: number; error?: string }[]
   fields: string[]
   groups: Record<string, string>
@@ -148,8 +152,24 @@ export interface Audit {
   id: number
   time: number
   ip: string
+  actor: string
   summary: string
   restorable: boolean
+}
+export interface Me {
+  /** Empty when signed in with the token. */
+  name: string
+  role: "admin" | "viewer"
+  totp: boolean
+  recovery_left: number
+  accounts: boolean
+}
+export interface Account {
+  name: string
+  role: "admin" | "viewer"
+  totp: boolean
+  created: number
+  last_login: number
 }
 export interface Ban {
   ip: string
@@ -160,7 +180,9 @@ export interface Ban {
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** The password was right, but a second factor is needed. */
+    readonly codeRequired = false
   ) {
     super(message)
   }
@@ -181,7 +203,7 @@ export async function api<T = void>(path: string, method = "GET", body?: unknown
   })
   const data = r.headers.get("Content-Type")?.includes("json") ? await r.json() : undefined
   if (r.status === 401 && path !== "login") onUnauthorized()
-  if (!r.ok) throw new ApiError(data?.error ?? `Server membalas ${r.status}.`, r.status)
+  if (!r.ok) throw new ApiError(data?.error ?? `Server membalas ${r.status}.`, r.status, data?.code_required)
   return data as T
 }
 
@@ -191,6 +213,7 @@ export function normalize(p: Policy): Policy {
   for (const k of ["disabled_rules", "disabled_groups", "allowed_methods"] as const) (p.managed[k] as unknown) ??= []
   p.hotlink.extensions ??= []
   p.hotlink.allowed ??= []
+  p.notify.smtp.to ??= []
   for (const r of p.rules) {
     r.skip ??= []
     r.skip_rules ??= []

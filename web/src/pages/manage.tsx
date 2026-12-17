@@ -3,6 +3,7 @@ import { CopyIcon, DownloadIcon, PlusIcon, SendIcon, UploadIcon } from "lucide-r
 import { toast } from "sonner"
 
 import { ActionBadge, ChoiceField, Columns, Confirm, FormDialog, Nothing, NumberField, PageHeader, RowActions, SaveButton, Section, SwitchField, TextField } from "@/components/common"
+import { GeoCredit } from "@/components/geo-credit"
 import { NginxDialog } from "@/components/nginx-dialog"
 import { Matches } from "@/pages/events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -10,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { api, normalize, type Audit, type Level, type ManagedMode, type Notify, type Policy, type Site, type Trace } from "@/lib/api"
@@ -19,7 +21,7 @@ import { useDraft, useStore } from "@/lib/store"
 const blankSite: Site = { hosts: [], upstream: "http://127.0.0.1:3000", insecure_skip_verify: false, security_level: "", managed: "" }
 
 export function SitesPage() {
-  const { policy, quick } = useStore()
+  const { policy, quick, admin } = useStore()
   const [edit, setEdit] = useState<{ site: Site; index: number }>()
   const [nginx, setNginx] = useState<Site>()
   return (
@@ -50,7 +52,7 @@ export function SitesPage() {
                   <TableCell className="font-medium whitespace-normal">{s.hosts.map((h) => (h === "*" ? "* (semua host lain)" : h)).join(", ")}</TableCell>
                   <TableCell>
                     <span className="font-mono text-xs">{s.upstream}</span>
-                    <UpstreamCheck site={s} auto />
+                    {admin && <UpstreamCheck site={s} auto />}
                   </TableCell>
                   <TableCell>{s.security_level ? LEVELS[s.security_level] : <span className="text-muted-foreground">Ikut global</span>}</TableCell>
                   <TableCell>{s.managed ? MODES[s.managed] : <span className="text-muted-foreground">Ikut global</span>}</TableCell>
@@ -291,10 +293,12 @@ export function NotifyPage() {
   const { policy, quick } = useStore()
   const [n, set, dirty] = useDraft(policy.notify)
   const [busy, setBusy] = useState(false)
-  const test = async () => {
+  const [to, setTo] = useState(policy.notify.smtp.to.join(", "))
+  const setSMTP = (patch: Partial<Notify["smtp"]>) => set({ smtp: { ...n.smtp, ...patch } })
+  const send = async (path: string, done: string) => {
     setBusy(true)
-    await api("notify/test", "POST", n).then(
-      () => toast.success("Pesan percobaan terkirim."),
+    await api(path, "POST", n).then(
+      () => toast.success(done),
       (e: Error) => toast.error(`Gagal mengirim: ${e.message}`)
     )
     setBusy(false)
@@ -306,29 +310,49 @@ export function NotifyPage() {
         footer={
           <>
             {n.type && (
-              <Button variant="outline" disabled={busy} onClick={() => void test()}>
-                <SendIcon data-icon="inline-start" />
-                Kirim percobaan
-              </Button>
+              <>
+                {n.weekly && (
+                  <Button variant="outline" disabled={busy} onClick={() => void send("report", "Laporan terkirim.")}>
+                    Kirim laporan sekarang
+                  </Button>
+                )}
+                <Button variant="outline" disabled={busy} onClick={() => void send("notify/test", "Pesan percobaan terkirim.")}>
+                  <SendIcon data-icon="inline-start" />
+                  Kirim percobaan
+                </Button>
+              </>
             )}
             <SaveButton dirty={dirty} onSave={() => quick((p) => void (p.notify = n))} />
           </>
         }
       >
         <FieldGroup>
-          <ChoiceField label="Kirim ke" options={{ "": "Tidak dikirim", telegram: "Telegram", discord: "Discord", slack: "Slack", webhook: "Webhook JSON" }} value={n.type} onValue={(v) => set({ type: v as Notify["type"] })} />
+          <ChoiceField label="Kirim ke" options={{ "": "Tidak dikirim", telegram: "Telegram", email: "Email", discord: "Discord", slack: "Slack", webhook: "Webhook JSON" }} value={n.type} onValue={(v) => set({ type: v as Notify["type"] })} />
           {n.type === "telegram" && (
             <Columns className="lg:grid-cols-2">
               <TextField label="Token bot" type="password" autoComplete="off" value={n.token} onValue={(token) => set({ token })} hint="Buat bot lewat @BotFather." />
               <TextField label="Chat ID" value={n.chat_id} onValue={(chat_id) => set({ chat_id })} hint="ID akun, grup, atau @namachannel." />
             </Columns>
           )}
-          {n.type && n.type !== "telegram" && <TextField label="URL webhook" type="url" value={n.url} onValue={(url) => set({ url })} />}
+          {n.type === "email" && (
+            <>
+              <Columns className="lg:grid-cols-2">
+                <TextField label="Server SMTP" value={n.smtp.host} onValue={(host) => setSMTP({ host: host.trim() })} placeholder="smtp.example.com" />
+                <NumberField label="Port" min={1} max={65535} value={n.smtp.port || 587} onValue={(port) => setSMTP({ port })} hint="Biasanya 587 atau 465." />
+                <TextField label="Nama pengguna" autoComplete="off" value={n.smtp.user} onValue={(user) => setSMTP({ user })} />
+                <TextField label="Password" type="password" autoComplete="new-password" value={n.smtp.password} onValue={(password) => setSMTP({ password })} hint="Gmail dan beberapa penyedia lain butuh app password, bukan password biasa." />
+                <TextField label="Pengirim" type="email" value={n.smtp.from} onValue={(from) => setSMTP({ from })} placeholder="waf@example.com" />
+                <TextField label="Penerima" value={to} onValue={(v) => (setTo(v), setSMTP({ to: words(v) }))} placeholder="admin@example.com" hint="Dipisah koma kalau lebih dari satu." />
+              </Columns>
+            </>
+          )}
+          {n.type && n.type !== "telegram" && n.type !== "email" && <TextField label="URL webhook" type="url" value={n.url} onValue={(url) => set({ url })} />}
           {n.type && (
             <>
               <SwitchField label="Serangan" hint="Saat request yang dihentikan melewati ambang di bawah, atau mode sedang diserang aktif otomatis." checked={n.attacks} onValue={(attacks) => set({ attacks })} />
               {n.attacks && <NumberField label="Ambang (request dihentikan per menit)" min={1} max={100000000} value={n.blocked_per_minute} onValue={(blocked_per_minute) => set({ blocked_per_minute })} />}
               <SwitchField label="Ban otomatis" hint="Saat sebuah IP di-ban." checked={n.bans} onValue={(bans) => set({ bans })} />
+              <SwitchField label="Laporan mingguan" hint="Setiap Senin pukul 08.00 waktu server: jumlah request, yang diblokir, alasan, dan IP teratas." checked={n.weekly} onValue={(weekly) => set({ weekly })} />
             </>
           )}
         </FieldGroup>
@@ -338,7 +362,7 @@ export function NotifyPage() {
 }
 
 export function AuditPage() {
-  const { save } = useStore()
+  const { save, admin } = useStore()
   const [list, setList] = useState<Audit[]>()
   const load = useCallback(() => api<Audit[]>("audit").then(setList, () => {}), [])
   useEffect(() => void load(), [load])
@@ -363,7 +387,7 @@ export function AuditPage() {
               <TableRow>
                 <TableHead>Waktu</TableHead>
                 <TableHead>Kejadian</TableHead>
-                <TableHead>Dari IP</TableHead>
+                <TableHead>Oleh</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
@@ -372,9 +396,12 @@ export function AuditPage() {
                 <TableRow key={a.id}>
                   <TableCell className="text-muted-foreground tabular-nums">{time(a.time)}</TableCell>
                   <TableCell className="min-w-56 whitespace-normal">{a.summary}</TableCell>
-                  <TableCell className="font-mono text-xs">{a.ip}</TableCell>
+                  <TableCell>
+                    {a.actor || (a.summary.startsWith("Login gagal") ? "Tidak dikenal" : "Token")}
+                    <div className="font-mono text-xs text-muted-foreground">{a.ip}</div>
+                  </TableCell>
                   <TableCell className="text-right">
-                    {a.restorable && i !== list.findIndex((x) => x.restorable) && (
+                    {admin && a.restorable && i !== list.findIndex((x) => x.restorable) && (
                       <Confirm title="Kembalikan pengaturan?" text={`Semua pengaturan, termasuk situs dan rule, kembali seperti pada ${time(a.time)}. Perubahan setelahnya dibatalkan.`} confirm="Kembalikan" onConfirm={() => restore(a)}>
                         <Button variant="outline" size="sm">
                           Kembalikan
@@ -392,6 +419,46 @@ export function AuditPage() {
   )
 }
 
+function GeoSection() {
+  const { policy, info, quick, refreshInfo } = useStore()
+  const [busy, setBusy] = useState(false)
+  const enable = async () => {
+    setBusy(true)
+    try {
+      await api("geoip", "POST")
+      if (!policy.geoip_auto) await quick((p) => void (p.geoip_auto = true), "Database GeoIP aktif.")
+      else toast.success("Database GeoIP sudah yang terbaru.")
+    } catch (e) {
+      toast.error(`Gagal mengunduh: ${(e as Error).message}`)
+    }
+    await refreshInfo()
+    setBusy(false)
+  }
+  const g = info.geoip
+  return (
+    <Section title="Database GeoIP" description="Mengenali negara dan jaringan (ASN) setiap IP, untuk rule negara dan laporan. Diunduh gratis dari DB-IP, sekitar 10 MB per bulan.">
+      {!g.managed ? (
+        <p className="text-sm">Aktif, memakai file yang diatur di config.yaml.</p>
+      ) : (
+        <div className="space-y-4">
+          {(info.geo_country || policy.geoip_auto) && (
+            <>
+              <p className="text-sm">{g.month ? `Aktif, edisi ${new Date(g.month + "-15").toLocaleDateString("id-ID", { month: "long", year: "numeric" })}.` : "Belum terunduh."}</p>
+              <SwitchField label="Perbarui otomatis setiap bulan" checked={policy.geoip_auto} onValue={(v) => void quick((p) => void (p.geoip_auto = v))} />
+            </>
+          )}
+          {g.error && <p className="text-sm text-destructive">Percobaan terakhir gagal: {g.error}</p>}
+          <Button variant={info.geo_country ? "outline" : "default"} disabled={busy} onClick={() => void enable()}>
+            {busy ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
+            {info.geo_country ? "Periksa pembaruan" : "Unduh dan aktifkan"}
+          </Button>
+          {info.geo_country && <GeoCredit />}
+        </div>
+      )}
+    </Section>
+  )
+}
+
 export function SystemPage() {
   const { policy, info, save } = useStore()
   const file = useRef<HTMLInputElement>(null)
@@ -402,8 +469,6 @@ export function SystemPage() {
     ["Alamat untuk nginx", info.listen],
     ["Folder data", info.data_dir],
     ["Event disimpan", `${info.retention_days} hari`],
-    ["GeoIP negara", info.geo_country ? "Aktif" : "Belum diisi di config.yaml"],
-    ["GeoIP ASN", info.geo_asn ? "Aktif" : "Belum diisi di config.yaml"],
   ]
   const exportPolicy = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(policy, null, 2)], { type: "application/json" }))
@@ -432,6 +497,7 @@ export function SystemPage() {
           ))}
         </dl>
       </Section>
+      <GeoSection />
       <Section title="Cadangan pengaturan" description="File ekspor berisi semua situs, rule, dan rahasia notifikasi. Simpan di tempat yang aman.">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={exportPolicy}>
@@ -455,7 +521,7 @@ export function SystemPage() {
           />
         </div>
       </Section>
-      <Section title="Token dashboard" description={info.token_managed ? "Ganti kalau token pernah dibagikan atau bocor. Semua sesi, termasuk yang ini, langsung berakhir." : "Token diatur lewat environment variable di server, jadi hanya bisa diganti di sana."}>
+      <Section title="Token dashboard" description={info.token_managed ? "Ganti kalau token pernah dibagikan atau bocor. Semua sesi, termasuk yang ini, langsung berakhir. Setelah ada akun, token cukup dipakai untuk keadaan darurat dan API." : "Token diatur lewat environment variable di server, jadi hanya bisa diganti di sana."}>
         {info.token_managed && (
           <Confirm title="Ganti token dashboard?" text="Token lama langsung tidak berlaku dan semua orang harus masuk lagi. Token baru hanya ditampilkan sekali di sini." confirm="Ganti token" onConfirm={() => api<{ token: string }>("token", "POST").then((r) => setToken(r.token), (e: Error) => toast.error(e.message))}>
             <Button variant="destructive">Ganti token</Button>

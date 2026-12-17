@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -64,7 +65,8 @@ CREATE TABLE IF NOT EXISTS site_traffic (
   PRIMARY KEY (minute, site, outcome)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, time INTEGER NOT NULL, ip TEXT NOT NULL,
-  summary TEXT NOT NULL, policy TEXT NOT NULL);`
+  summary TEXT NOT NULL, policy TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;`
 
 type key struct{ site, outcome string }
 
@@ -90,15 +92,17 @@ func Open(file string, retentionDays, maxRows int) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
-	// Databases created before events knew their site lack the column.
-	var has int
-	err = db.QueryRow(`SELECT count(*) FROM pragma_table_info('events') WHERE name='site'`).Scan(&has)
-	if err == nil && has == 0 {
-		_, err = db.Exec(`ALTER TABLE events ADD COLUMN site TEXT NOT NULL DEFAULT ''`)
-	}
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("%s: %w", file, err)
+	// Columns that older databases lack.
+	for _, c := range [][2]string{{"events", "site"}, {"audit", "actor"}} {
+		var has int
+		err = db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, c[0], c[1]).Scan(&has)
+		if err == nil && has == 0 {
+			_, err = db.Exec(`ALTER TABLE ` + c[0] + ` ADD COLUMN ` + c[1] + ` TEXT NOT NULL DEFAULT ''`)
+		}
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
 	}
 	return &Store{db: db, ch: make(chan Event, 8192), keep: time.Duration(retentionDays) * 24 * time.Hour,
 		maxRows: maxRows, counts: map[key]int64{}, totals: map[string]int64{}}, nil
@@ -344,20 +348,55 @@ func (s *Store) Overview(ctx context.Context, site string, span time.Duration, b
 	return o, nil
 }
 
+// Between counts requests by outcome between two moments.
+func (s *Store) Between(ctx context.Context, from, to time.Time) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT outcome, sum(n) FROM site_traffic WHERE minute>=? AND minute<=? GROUP BY 1`, from.Unix()/60, to.Unix()/60)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var k string
+		var n int64
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
+// Meta returns a small value that must survive a restart, or "".
+func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return v, err
+}
+
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
 // Audit is an entry in the history of administrative actions. Entries about
 // policy changes keep the resulting policy, so that it can be restored.
 type Audit struct {
 	ID         int64  `json:"id"`
 	Time       int64  `json:"time"`
 	IP         string `json:"ip"`
+	Actor      string `json:"actor"` // account name, or "" for the token
 	Summary    string `json:"summary"`
 	Restorable bool   `json:"restorable"`
 }
 
 const keepAudit = 500
 
-func (s *Store) AddAudit(ip, summary, policy string) error {
-	if _, err := s.db.Exec(`INSERT INTO audit(time,ip,summary,policy) VALUES(?,?,?,?)`, time.Now().UnixMilli(), ip, clip(summary, 1000), policy); err != nil {
+func (s *Store) AddAudit(ip, actor, summary, policy string) error {
+	if _, err := s.db.Exec(`INSERT INTO audit(time,ip,actor,summary,policy) VALUES(?,?,?,?,?)`, time.Now().UnixMilli(), ip, actor, clip(summary, 1000), policy); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM audit WHERE id <= (SELECT max(id) FROM audit) - ?`, keepAudit)
@@ -365,7 +404,7 @@ func (s *Store) AddAudit(ip, summary, policy string) error {
 }
 
 func (s *Store) ListAudit(ctx context.Context) ([]Audit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,time,ip,summary,policy<>'' FROM audit ORDER BY id DESC LIMIT 200`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,time,ip,actor,summary,policy<>'' FROM audit ORDER BY id DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +412,7 @@ func (s *Store) ListAudit(ctx context.Context) ([]Audit, error) {
 	out := []Audit{}
 	for rows.Next() {
 		var a Audit
-		if err := rows.Scan(&a.ID, &a.Time, &a.IP, &a.Summary, &a.Restorable); err != nil {
+		if err := rows.Scan(&a.ID, &a.Time, &a.IP, &a.Actor, &a.Summary, &a.Restorable); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

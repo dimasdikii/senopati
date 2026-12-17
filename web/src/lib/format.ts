@@ -92,6 +92,7 @@ export const PHASES: Record<string, string> = {
   rate_limit: "Rate limit",
   bots: "Bot dan tingkat keamanan",
 }
+export const ROLES = { admin: "Admin", viewer: "Pemantau" }
 export const MODES = { block: "Blokir", log: "Catat saja", off: "Mati" }
 
 export function pick<T extends string>(all: Record<T, string>, ...keys: T[]) {

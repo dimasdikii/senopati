@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { ChartColumnIcon, TableIcon } from "lucide-react"
 
+import { GeoCredit } from "@/components/geo-credit"
 import { Setup } from "@/components/setup"
 import { Choice, Nothing, PageHeader, Section } from "@/components/common"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -38,7 +39,7 @@ function stamp(t: number, range: Range) {
 }
 
 export function OverviewPage() {
-  const { policy, info } = useStore()
+  const { policy, info, admin } = useStore()
   const [range, setRange] = useState<Range>("24h")
   const [site, setSite] = useState("")
   const [view, setView] = useState("grafik")
@@ -68,7 +69,7 @@ export function OverviewPage() {
         </ToggleGroup>
       </PageHeader>
 
-      <Setup />
+      {admin && <Setup />}
 
       <Card className="py-0">
         <CardContent className="grid grid-cols-2 gap-px bg-border p-0 md:grid-cols-3 xl:grid-cols-6">
@@ -143,6 +144,7 @@ export function OverviewPage() {
         <TopList title="Path teratas" list={data?.top.paths} />
         {info.geo_country ? <TopList title="Negara teratas" list={data?.top.countries} label={(t) => country(t.value)} /> : <TopList title="User agent teratas" list={data?.top.agents} label={(t) => t.value || "(kosong)"} />}
       </div>
+      {info.geo_country && <GeoCredit />}
       {!!data?.dropped && <p className="text-sm text-muted-foreground">{number(data.dropped)} event tidak tercatat karena antrean penuh.</p>}
     </>
   )

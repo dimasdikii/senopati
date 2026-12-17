@@ -1,5 +1,6 @@
 .git
 bin
+dist
 data
 senopati.png
 web/node_modules

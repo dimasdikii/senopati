@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { DownloadIcon, PauseIcon, PlayIcon, SearchIcon } from "lucide-react"
 
 import { ActionBadge, Choice, Expression, Nothing, PageHeader, Section } from "@/components/common"
+import { GeoCredit } from "@/components/geo-credit"
 import { AccessForm } from "@/pages/access"
 import { exception, RuleForm } from "@/pages/rules"
 import { Button } from "@/components/ui/button"
@@ -176,7 +177,7 @@ export function EventsPage({ params }: { params: URLSearchParams }) {
 const FIX: Record<string, [string, string]> = { rule: ["rule", "Ubah rule ini"], access: ["akses", "Buka Akses IP"], ban: ["akses", "Buka Akses IP"], hotlink: ["header", "Buka Anti-hotlink"] }
 
 function Detail({ event: e, onClose, onAccess, onException }: { event: SecurityEvent; onClose: () => void; onAccess: (a: "allow" | "block") => void; onException: () => void }) {
-  const { info } = useStore()
+  const { info, admin } = useStore()
   const exemptable = e.source === "managed" ? !!e.detail?.matches?.some((m) => info.groups[String(m.id).slice(0, 3)]) : ["rate_limit", "bots", "level", "challenge"].includes(e.source)
   const rows: [string, React.ReactNode][] = [
     ["ID request", e.ray],
@@ -201,7 +202,7 @@ function Detail({ event: e, onClose, onAccess, onException }: { event: SecurityE
         </DialogHeader>
         <div className="space-y-3 rounded-lg bg-muted p-3 text-sm">
           <p>{explain(e.source, e.rule_id)}</p>
-          {exemptable ? (
+          {!admin ? null : exemptable ? (
             <Button variant="outline" size="sm" onClick={onException}>
               Ini salah blokir
             </Button>
@@ -225,13 +226,18 @@ function Detail({ event: e, onClose, onAccess, onException }: { event: SecurityE
           )}
         </dl>
         {e.detail?.matches && <Matches list={e.detail.matches} />}
+        {e.country && <GeoCredit />}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onAccess("allow")}>
-            Izinkan IP
-          </Button>
-          <Button variant="destructive" onClick={() => onAccess("block")}>
-            Blokir IP
-          </Button>
+          {admin && (
+            <>
+              <Button variant="outline" onClick={() => onAccess("allow")}>
+                Izinkan IP
+              </Button>
+              <Button variant="destructive" onClick={() => onAccess("block")}>
+                Blokir IP
+              </Button>
+            </>
+          )}
           <Button onClick={onClose}>Tutup</Button>
         </DialogFooter>
       </DialogContent>
@@ -241,7 +247,7 @@ function Detail({ event: e, onClose, onAccess, onException }: { event: SecurityE
 
 /** Managed rules that matched, each with a way to switch it off. */
 export function Matches({ list }: { list: Match[] }) {
-  const { policy, quick } = useStore()
+  const { policy, quick, admin } = useStore()
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium">Managed rules yang cocok</h3>
@@ -253,7 +259,8 @@ export function Matches({ list }: { list: Match[] }) {
               {m.message}
               {m.data && <Expression>{m.data}</Expression>}
             </div>
-            {m.id > 0 &&
+            {admin &&
+              m.id > 0 &&
               (policy.managed.disabled_rules.includes(m.id) ? (
                 <span className="text-xs text-muted-foreground">Sudah dimatikan</span>
               ) : (

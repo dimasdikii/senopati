@@ -4,7 +4,6 @@ package admin
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
@@ -20,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"senopati/internal/accounts"
 	"senopati/internal/brand"
 	"senopati/internal/config"
 	"senopati/internal/engine"
@@ -42,19 +42,20 @@ type Server struct {
 	engine    *engine.Engine
 	events    *events.Store
 	geo       *geo.DB
+	accounts  *accounts.Store
 	start     time.Time
 
 	mu       sync.Mutex
 	token    [32]byte
 	lastFail time.Time
-	sessions map[[32]byte]time.Time // by hash of the cookie value
+	sessions map[[32]byte]session // by hash of the cookie value
 }
 
 // New returns the dashboard server. tokenFile is where a new token is saved; it
 // is empty if the token is set from outside and cannot be changed here.
-func New(cfg *config.Config, token, tokenFile string, p *policy.Store, e *engine.Engine, ev *events.Store, g *geo.DB) *Server {
-	return &Server{cfg: cfg, token: sha256.Sum256([]byte(token)), tokenFile: tokenFile, policy: p, engine: e, events: ev, geo: g,
-		start: time.Now(), sessions: map[[32]byte]time.Time{}}
+func New(cfg *config.Config, token, tokenFile string, p *policy.Store, e *engine.Engine, ev *events.Store, g *geo.DB, acc *accounts.Store) *Server {
+	return &Server{cfg: cfg, token: sha256.Sum256([]byte(token)), tokenFile: tokenFile, policy: p, engine: e, events: ev, geo: g, accounts: acc,
+		start: time.Now(), sessions: map[[32]byte]session{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -73,27 +74,41 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
+	m.HandleFunc("GET /api/login", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 200, map[string]bool{"accounts": s.accounts.Any()})
+	})
+	m.HandleFunc("GET /api/me", s.auth(s.me))
+	m.HandleFunc("POST /api/me/password", s.auth(s.changePassword))
+	m.HandleFunc("POST /api/me/totp", s.auth(s.startTOTP))
+	m.HandleFunc("PUT /api/me/totp", s.auth(s.enableTOTP))
+	m.HandleFunc("DELETE /api/me/totp", s.auth(s.disableTOTP))
+	m.HandleFunc("GET /api/users", s.admin(s.listUsers))
+	m.HandleFunc("POST /api/users", s.admin(s.createUser))
+	m.HandleFunc("PATCH /api/users/{name}", s.admin(s.editUser))
+	m.HandleFunc("DELETE /api/users/{name}", s.admin(s.deleteUser))
 	m.HandleFunc("GET /metrics", s.auth(s.metrics))
 	m.HandleFunc("GET /api/status", s.auth(s.status))
 	m.HandleFunc("GET /api/overview", s.auth(s.overview))
 	m.HandleFunc("GET /api/events", s.auth(s.listEvents))
 	m.HandleFunc("GET /api/policy", s.auth(s.getPolicy))
-	m.HandleFunc("PUT /api/policy", s.auth(s.putPolicy))
+	m.HandleFunc("PUT /api/policy", s.admin(s.putPolicy))
 	m.HandleFunc("POST /api/expression", s.auth(s.checkExpression))
 	m.HandleFunc("POST /api/trace", s.auth(s.trace))
-	m.HandleFunc("POST /api/upstream", s.auth(s.checkUpstream))
+	m.HandleFunc("POST /api/upstream", s.admin(s.checkUpstream))
 	m.HandleFunc("GET /api/events.csv", s.auth(s.exportEvents))
 	m.HandleFunc("GET /api/audit", s.auth(s.listAudit))
-	m.HandleFunc("GET /api/audit/{id}", s.auth(s.auditPolicy))
-	m.HandleFunc("POST /api/notify/test", s.auth(s.testNotify))
-	m.HandleFunc("POST /api/token", s.auth(s.rotateToken))
-	m.HandleFunc("DELETE /api/auto-attack", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("GET /api/audit/{id}", s.admin(s.auditPolicy))
+	m.HandleFunc("POST /api/notify/test", s.admin(s.testNotify))
+	m.HandleFunc("POST /api/report", s.admin(s.sendReport))
+	m.HandleFunc("POST /api/geoip", s.admin(s.updateGeo))
+	m.HandleFunc("POST /api/token", s.admin(s.rotateToken))
+	m.HandleFunc("DELETE /api/auto-attack", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		s.engine.StopAutoAttack()
 		s.audit(r, "Mode serangan otomatis dihentikan", "")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	m.HandleFunc("GET /api/bans", s.auth(func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, s.engine.Bans()) }))
-	m.HandleFunc("DELETE /api/bans/{ip}", s.auth(s.unban))
+	m.HandleFunc("DELETE /api/bans/{ip}", s.admin(s.unban))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -132,57 +147,6 @@ func (s *Server) tokenOK(t string) bool {
 	return subtle.ConstantTimeCompare(h[:], s.token[:]) == 1
 }
 
-func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ok := false
-		if t, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); has {
-			ok = s.tokenOK(t)
-		} else if c, err := r.Cookie(brand.AdminCookie); err == nil {
-			s.mu.Lock()
-			exp, found := s.sessions[sha256.Sum256([]byte(c.Value))]
-			s.mu.Unlock()
-			ok = found && time.Now().Before(exp)
-		}
-		if !ok {
-			fail(w, http.StatusUnauthorized, errors.New("perlu login"))
-			return
-		}
-		next(w, r)
-	}
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !s.tokenOK(strings.TrimSpace(in.Token)) {
-		time.Sleep(500 * time.Millisecond)
-		s.mu.Lock()
-		note := time.Since(s.lastFail) > 10*time.Second // a guessing run must not flush the history
-		s.lastFail = time.Now()
-		s.mu.Unlock()
-		if note {
-			s.audit(r, "Login gagal", "")
-		}
-		fail(w, http.StatusUnauthorized, errors.New("token salah"))
-		return
-	}
-	id := rand.Text()
-	now := time.Now()
-	s.mu.Lock()
-	for k, exp := range s.sessions {
-		if now.After(exp) {
-			delete(s.sessions, k)
-		}
-	}
-	s.sessions[sha256.Sum256([]byte(id))] = now.Add(sessionTTL)
-	s.mu.Unlock()
-	s.audit(r, "Login berhasil", "")
-	http.SetCookie(w, &http.Cookie{Name: brand.AdminCookie, Value: id, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")})
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(brand.AdminCookie); err == nil {
 		s.mu.Lock()
@@ -201,7 +165,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		"geo_country": s.geo.HasCountry(), "geo_asn": s.geo.HasASN(),
 		"lists": s.engine.Lists(), "fields": fields, "groups": policy.Groups, "rule_counts": managed.Counts(),
 		"listen": s.cfg.Listen, "data_dir": s.cfg.DataDir, "retention_days": s.cfg.Events.RetentionDays,
-		"token_managed": s.tokenFile != "", "missing_client_ip": s.engine.MissingClientIP(), "auto_attack_until": s.engine.AutoAttackUntil(),
+		"geoip": s.geo.Status(), "token_managed": s.tokenFile != "", "missing_client_ip": s.engine.MissingClientIP(), "auto_attack_until": s.engine.AutoAttackUntil(),
 	})
 }
 
@@ -234,8 +198,11 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, list)
 }
 
-func (s *Server) getPolicy(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
 	p, rev := s.policy.Get()
+	if actor(r).Role != accounts.Admin {
+		p = p.Redacted()
+	}
 	reply(w, 200, map[string]any{"revision": rev, "policy": p})
 }
 

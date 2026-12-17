@@ -1,21 +1,21 @@
 import { useEffect, useState, type ComponentType, type FormEvent } from "react"
-import { ActivityIcon, BanIcon, BellIcon, BotIcon, FileTextIcon, FlaskConicalIcon, GaugeIcon, GlobeIcon, HistoryIcon, LayoutDashboardIcon, ListChecksIcon, LogOutIcon, MoonIcon, ServerIcon, ShieldAlertIcon, ShieldCheckIcon, SunIcon, WrenchIcon } from "lucide-react"
+import { ActivityIcon, BanIcon, BellIcon, BotIcon, FileTextIcon, FlaskConicalIcon, GaugeIcon, GlobeIcon, HistoryIcon, LayoutDashboardIcon, ListChecksIcon, LogOutIcon, MoonIcon, ServerIcon, ShieldAlertIcon, ShieldCheckIcon, SunIcon, UsersIcon, WrenchIcon } from "lucide-react"
 import { useTheme } from "next-themes"
 
-import { Confirm } from "@/components/common"
+import { Confirm, ReadOnly, TextField } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { FieldError, FieldGroup } from "@/components/ui/field"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
 import { AccessPage } from "@/pages/access"
+import { AccountsPage } from "@/pages/accounts"
 import { EventsPage } from "@/pages/events"
 import { AuditPage, NotifyPage, PagesPage, SitesPage, SystemPage, TracePage } from "@/pages/manage"
 import { OverviewPage } from "@/pages/overview"
 import { BotsPage, HeadersPage, ManagedPage } from "@/pages/protection"
 import { RateLimitsPage, RulesPage } from "@/pages/rules"
-import { api, setUnauthorizedHandler } from "@/lib/api"
+import { api, ApiError, setUnauthorizedHandler } from "@/lib/api"
 import { time } from "@/lib/format"
 import { StoreProvider, useStore } from "@/lib/store"
 
@@ -38,6 +38,7 @@ const MENU: [string, Record<string, Page>][] = [
     situs: { title: "Situs", icon: GlobeIcon, view: SitesPage },
     halaman: { title: "Halaman", icon: FileTextIcon, view: PagesPage },
     notifikasi: { title: "Notifikasi", icon: BellIcon, view: NotifyPage },
+    akun: { title: "Akun", icon: UsersIcon, view: AccountsPage },
     riwayat: { title: "Riwayat", icon: HistoryIcon, view: AuditPage },
     sistem: { title: "Sistem", icon: ServerIcon, view: SystemPage },
   }],
@@ -76,18 +77,30 @@ export function App() {
 }
 
 function Login({ onDone }: { onDone: () => void }) {
-  const [token, setToken] = useState("")
+  const [accounts, setAccounts] = useState<boolean>()
+  const [useToken, setUseToken] = useState(false)
+  const [f, setF] = useState({ name: "", password: "", code: "", token: "" })
+  const [needCode, setNeedCode] = useState(false)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  useEffect(() => void api<{ accounts: boolean }>("login").then((r) => setAccounts(r.accounts), () => setAccounts(false)), [])
+  if (accounts === undefined) return null
+
+  const byToken = !accounts || useToken
+  const set = (patch: Partial<typeof f>) => setF({ ...f, ...patch })
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError("")
     try {
-      await api("login", "POST", { token })
+      await api("login", "POST", byToken ? { token: f.token } : { name: f.name, password: f.password, code: f.code })
       onDone()
     } catch (x) {
-      setError((x as Error).message === "token salah" ? "Token salah." : (x as Error).message)
+      if (x instanceof ApiError && x.codeRequired) setNeedCode(true)
+      else {
+        const m = (x as Error).message
+        setError(`${m[0].toUpperCase()}${m.slice(1)}${m.endsWith(".") ? "" : "."}`)
+      }
       setBusy(false)
     }
   }
@@ -102,12 +115,36 @@ function Login({ onDone }: { onDone: () => void }) {
         <CardContent>
           <form onSubmit={(e) => void submit(e)}>
             <FieldGroup>
-              <Field data-invalid={!!error}>
-                <FieldLabel htmlFor="token">Token dashboard</FieldLabel>
-                <Input id="token" type="password" autoComplete="current-password" autoFocus required aria-invalid={!!error} value={token} onChange={(e) => setToken(e.target.value)} />
-                {error ? <FieldError>{error}</FieldError> : <FieldDescription>Jalankan <code className="font-mono text-xs">senopati token</code> di server untuk melihatnya.</FieldDescription>}
-              </Field>
-              <Button disabled={busy}>{busy && <Spinner data-icon="inline-start" />}Masuk</Button>
+              {byToken ? (
+                <TextField label="Token dashboard" type="password" autoComplete="off" autoFocus required aria-invalid={!!error} value={f.token} onValue={(token) => set({ token })} hint="Jalankan senopati token di server untuk melihatnya." />
+              ) : needCode ? (
+                <TextField key="code" label="Kode verifikasi" inputMode="text" autoComplete="one-time-code" autoFocus required aria-invalid={!!error} value={f.code} onValue={(code) => set({ code })} hint="6 angka dari aplikasi autentikator, atau salah satu kode cadangan." />
+              ) : (
+                <>
+                  <TextField label="Nama" autoComplete="username" autoCapitalize="none" autoFocus required aria-invalid={!!error} value={f.name} onValue={(name) => set({ name })} />
+                  <TextField label="Password" type="password" autoComplete="current-password" required aria-invalid={!!error} value={f.password} onValue={(password) => set({ password })} />
+                </>
+              )}
+              {error && <FieldError>{error}</FieldError>}
+              <Button disabled={busy}>
+                {busy && <Spinner data-icon="inline-start" />}
+                Masuk
+              </Button>
+              {accounts && (
+                <Button
+                  type="button"
+                  variant="link"
+                  className="text-muted-foreground"
+                  onClick={() => {
+                    setUseToken(!useToken && !needCode)
+                    setNeedCode(false)
+                    setError("")
+                    set({ password: "", code: "", token: "" })
+                  }}
+                >
+                  {needCode ? "Kembali" : useToken ? "Masuk dengan akun" : "Tidak bisa masuk? Pakai token"}
+                </Button>
+              )}
             </FieldGroup>
           </form>
         </CardContent>
@@ -116,7 +153,11 @@ function Login({ onDone }: { onDone: () => void }) {
   )
 }
 
+/** Pages that work the same for everyone; on all others a viewer can only look. */
+const OPEN_PAGES = ["ringkasan", "event", "uji", "akun"]
+
 function Shell({ onLogout }: { onLogout: () => void }) {
+  const { admin } = useStore()
   const { name, query } = useRoute()
   const View = PAGES[name].view
   return (
@@ -125,7 +166,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <SidebarInset className="min-w-0">
         <TopBar />
         <main className="mx-auto w-full max-w-6xl space-y-5 p-4 pb-16 md:p-6 md:pb-16">
-          <View key={name + query} params={new URLSearchParams(query)} />
+          <ReadOnly value={!admin && !OPEN_PAGES.includes(name)}>
+            <View key={name + query} params={new URLSearchParams(query)} />
+          </ReadOnly>
         </main>
       </SidebarInset>
     </SidebarProvider>
@@ -133,7 +176,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 }
 
 function Menu({ current, onLogout }: { current: string; onLogout: () => void }) {
-  const { info } = useStore()
+  const { info, me } = useStore()
   const { setOpenMobile } = useSidebar()
   return (
     <Sidebar>
@@ -169,7 +212,7 @@ function Menu({ current, onLogout }: { current: string; onLogout: () => void }) 
           <SidebarMenuItem>
             <SidebarMenuButton onClick={onLogout}>
               <LogOutIcon />
-              Keluar
+              Keluar{me.name && ` (${me.name})`}
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -179,7 +222,7 @@ function Menu({ current, onLogout }: { current: string; onLogout: () => void }) 
 }
 
 function TopBar() {
-  const { policy, info, quick } = useStore()
+  const { policy, info, quick, admin } = useStore()
   const { resolvedTheme, setTheme } = useTheme()
   const manual = policy.security_level === "under_attack"
   const until = info.auto_attack_until
@@ -193,7 +236,9 @@ function TopBar() {
         </p>
       )}
       <div className="ml-auto flex items-center gap-2">
-        {manual ? (
+        {!admin ? (
+          <span className="text-sm text-muted-foreground">Hanya melihat</span>
+        ) : manual ? (
           <Button variant="outline" size="sm" onClick={() => void quick((p) => void (p.security_level = "low"), "Mode serangan dimatikan. Tingkat keamanan kembali ke Rendah.")}>
             Matikan mode serangan
           </Button>

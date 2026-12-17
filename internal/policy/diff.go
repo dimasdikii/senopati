@@ -10,7 +10,7 @@ import (
 var sections = map[string]string{
 	"security_level": "Tingkat keamanan", "sites": "Situs", "managed": "Managed rules", "bots": "Bot", "challenge": "Challenge",
 	"auto_ban": "Ban otomatis", "access": "Akses IP", "lists": "List IP", "rules": "Rule kustom", "rate_limits": "Rate limit",
-	"auto_attack": "Mode serangan otomatis", "hotlink": "Anti-hotlink", "headers": "Header keamanan", "pages": "Halaman", "notify": "Notifikasi",
+	"auto_attack": "Mode serangan otomatis", "hotlink": "Anti-hotlink", "headers": "Header keamanan", "pages": "Halaman", "notify": "Notifikasi", "geoip_auto": "Pembaruan GeoIP otomatis",
 }
 
 var levelNames = map[string]string{"off": "Mati", "low": "Rendah", "medium": "Sedang", "high": "Tinggi", UnderAttack: "Sedang diserang"}
