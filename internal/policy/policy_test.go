@@ -12,7 +12,7 @@ func TestStore(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "policy.yaml")
 	var active *Compiled
 	var reject error
-	s, err := Open(file, func(c *Compiled) error {
+	s, err := Open(file, []Site{{Hosts: []string{"a.test"}, Upstream: "http://127.0.0.1:1"}}, func(c *Compiled) error {
 		if reject == nil {
 			active = c
 		}

@@ -9,16 +9,22 @@
 </head>
 <body>
 <main>
-<img src="{{.Logo}}" alt="{{.Brand}}" width="84" height="84">
+<a href="{{.URL}}" target="_blank" rel="noopener"><img src="{{.Logo}}" alt="{{.Brand}}" width="84" height="84"></a>
+{{- if .Script}}
+<p class="host">{{.Host}}</p>
+{{- end}}
 <h1>{{.Title}}</h1>
 <p>{{.Body}}</p>
+{{- if .Contact}}
+<p><a class="c" href="{{.Contact}}">{{.ContactText}}</a></p>
+{{- end}}
 {{- if .Script}}
 <div class="bar"><i id="b"></i></div>
 <p id="s" role="status">{{.Wait}}</p>
 <noscript><p>{{.NoScript}}</p></noscript>
 <script nonce="{{.Nonce}}">const C={{.Data}};{{.Script}}</script>
 {{- end}}
-<footer>ID: <code>{{.Ray}}</code><br>{{.Protected}} <b>{{.Brand}}</b></footer>
+<footer>ID: <code>{{.Ray}}</code><br>Protected by <a href="{{.URL}}" target="_blank" rel="noopener">{{.Brand}}</a></footer>
 </main>
 </body>
 </html>

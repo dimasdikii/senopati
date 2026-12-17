@@ -20,6 +20,7 @@ import (
 // Outcomes counted per minute.
 const (
 	Allowed    = "allowed"
+	Welcomed   = "welcomed" // shown the opening page before a first visit
 	Blocked    = "blocked"
 	Challenged = "challenged"
 	Solved     = "solved"
@@ -31,6 +32,7 @@ type Event struct {
 	Time     int64           `json:"time"` // unix milliseconds
 	Ray      string          `json:"ray"`
 	Action   string          `json:"action"`
+	Site     string          `json:"site"`
 	Source   string          `json:"source"` // access, rule, rate_limit, bots, level, managed, ban
 	RuleID   string          `json:"rule_id"`
 	RuleName string          `json:"rule_name"`
@@ -56,9 +58,15 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_time ON events(time);
 CREATE INDEX IF NOT EXISTS events_ip ON events(ip, id);
 CREATE INDEX IF NOT EXISTS events_ray ON events(ray);
-CREATE TABLE IF NOT EXISTS traffic (
-  minute INTEGER NOT NULL, outcome TEXT NOT NULL, n INTEGER NOT NULL,
-  PRIMARY KEY (minute, outcome)) WITHOUT ROWID;`
+DROP TABLE IF EXISTS traffic;
+CREATE TABLE IF NOT EXISTS site_traffic (
+  minute INTEGER NOT NULL, site TEXT NOT NULL, outcome TEXT NOT NULL, n INTEGER NOT NULL,
+  PRIMARY KEY (minute, site, outcome)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY, time INTEGER NOT NULL, ip TEXT NOT NULL,
+  summary TEXT NOT NULL, policy TEXT NOT NULL);`
+
+type key struct{ site, outcome string }
 
 type Store struct {
 	db      *sql.DB
@@ -68,7 +76,7 @@ type Store struct {
 	maxRows int
 
 	mu     sync.Mutex
-	counts map[string]int64 // since the last flush
+	counts map[key]int64    // since the last flush
 	totals map[string]int64 // since start
 }
 
@@ -82,8 +90,18 @@ func Open(file string, retentionDays, maxRows int) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+	// Databases created before events knew their site lack the column.
+	var has int
+	err = db.QueryRow(`SELECT count(*) FROM pragma_table_info('events') WHERE name='site'`).Scan(&has)
+	if err == nil && has == 0 {
+		_, err = db.Exec(`ALTER TABLE events ADD COLUMN site TEXT NOT NULL DEFAULT ''`)
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
 	return &Store{db: db, ch: make(chan Event, 8192), keep: time.Duration(retentionDays) * 24 * time.Hour,
-		maxRows: maxRows, counts: map[string]int64{}, totals: map[string]int64{}}, nil
+		maxRows: maxRows, counts: map[key]int64{}, totals: map[string]int64{}}, nil
 }
 
 // Add queues an event. It never blocks: during a flood, surplus events are
@@ -107,9 +125,9 @@ func clip(v string, n int) string {
 	return v
 }
 
-func (s *Store) Count(outcome string) {
+func (s *Store) Count(site, outcome string) {
 	s.mu.Lock()
-	s.counts[outcome]++
+	s.counts[key{site, outcome}]++
 	s.totals[outcome]++
 	s.mu.Unlock()
 }
@@ -146,7 +164,7 @@ func (s *Store) Run(ctx context.Context) {
 func (s *Store) Flush() {
 	s.mu.Lock()
 	counts := s.counts
-	s.counts = map[string]int64{}
+	s.counts = map[key]int64{}
 	s.mu.Unlock()
 	n := len(s.ch)
 	if n == 0 && len(counts) == 0 {
@@ -162,27 +180,27 @@ func (s *Store) Flush() {
 	}
 }
 
-func (s *Store) write(batch []Event, counts map[string]int64) error {
+func (s *Store) write(batch []Event, counts map[key]int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if len(batch) > 0 {
-		st, err := tx.Prepare(`INSERT INTO events(time,ray,action,source,rule_id,rule_name,ip,country,asn,method,host,path,query,ua,bot_score,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		st, err := tx.Prepare(`INSERT INTO events(time,ray,action,source,rule_id,rule_name,ip,country,asn,method,host,path,query,ua,bot_score,detail,site) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		for _, e := range batch {
-			if _, err := st.Exec(e.Time, e.Ray, e.Action, e.Source, e.RuleID, e.RuleName, e.IP, e.Country, e.ASN, e.Method, e.Host, e.Path, e.Query, e.UA, e.BotScore, string(e.Detail)); err != nil {
+			if _, err := st.Exec(e.Time, e.Ray, e.Action, e.Source, e.RuleID, e.RuleName, e.IP, e.Country, e.ASN, e.Method, e.Host, e.Path, e.Query, e.UA, e.BotScore, string(e.Detail), e.Site); err != nil {
 				return err
 			}
 		}
 	}
 	minute := time.Now().Unix() / 60
-	for o, n := range counts {
-		if _, err := tx.Exec(`INSERT INTO traffic VALUES(?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n`, minute, o, n); err != nil {
+	for k, n := range counts {
+		if _, err := tx.Exec(`INSERT INTO site_traffic VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n`, minute, k.site, k.outcome, n); err != nil {
 			return err
 		}
 	}
@@ -194,12 +212,13 @@ func (s *Store) prune() error {
 	if _, err := s.db.Exec(`DELETE FROM events WHERE time < ? OR id <= (SELECT max(id) FROM events) - ?`, cut.UnixMilli(), s.maxRows); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM traffic WHERE minute < ?`, cut.Unix()/60)
+	_, err := s.db.Exec(`DELETE FROM site_traffic WHERE minute < ?`, cut.Unix()/60)
 	return err
 }
 
 type Filter struct {
 	Action, Source, Search string
+	Site                   string
 	Before                 int64 // only events with a smaller id
 	Since                  time.Time
 	Limit                  int
@@ -214,6 +233,9 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Event, error) {
 	if f.Source != "" {
 		add("source=?", f.Source)
 	}
+	if f.Site != "" {
+		add("site=?", f.Site)
+	}
 	if f.Before > 0 {
 		add("id<?", f.Before)
 	}
@@ -225,7 +247,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Event, error) {
 			f.Search, f.Search, strings.ToUpper(f.Search), f.Search, f.Search, f.Search, f.Search)
 	}
 	args = append(args, f.Limit)
-	rows, err := s.db.QueryContext(ctx, `SELECT id,time,ray,action,source,rule_id,rule_name,ip,country,asn,method,host,path,query,ua,bot_score,detail
+	rows, err := s.db.QueryContext(ctx, `SELECT id,time,ray,action,source,rule_id,rule_name,ip,country,asn,method,host,path,query,ua,bot_score,detail,site
 		FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -235,7 +257,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Event, error) {
 	for rows.Next() {
 		var e Event
 		var detail string
-		if err := rows.Scan(&e.ID, &e.Time, &e.Ray, &e.Action, &e.Source, &e.RuleID, &e.RuleName, &e.IP, &e.Country, &e.ASN, &e.Method, &e.Host, &e.Path, &e.Query, &e.UA, &e.BotScore, &detail); err != nil {
+		if err := rows.Scan(&e.ID, &e.Time, &e.Ray, &e.Action, &e.Source, &e.RuleID, &e.RuleName, &e.IP, &e.Country, &e.ASN, &e.Method, &e.Host, &e.Path, &e.Query, &e.UA, &e.BotScore, &detail, &e.Site); err != nil {
 			return nil, err
 		}
 		e.Detail = json.RawMessage(detail)
@@ -263,8 +285,9 @@ type Overview struct {
 	Dropped int64            `json:"dropped"`
 }
 
-// Overview aggregates the last span into about buckets columns.
-func (s *Store) Overview(ctx context.Context, span time.Duration, buckets int) (*Overview, error) {
+// Overview aggregates the last span into about buckets columns, for one site or
+// for all if site is empty.
+func (s *Store) Overview(ctx context.Context, site string, span time.Duration, buckets int) (*Overview, error) {
 	step := max(int64(span.Minutes())/int64(buckets), 1) // minutes
 	last := time.Now().Unix() / 60 / step
 	first := last - int64(buckets) + 1
@@ -272,7 +295,7 @@ func (s *Store) Overview(ctx context.Context, span time.Duration, buckets int) (
 	for b := first; b <= last; b++ {
 		o.Series = append(o.Series, Bucket{b * step * 60, map[string]int64{}})
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT minute/?, outcome, sum(n) FROM traffic WHERE minute>=? GROUP BY 1,2`, step, first*step)
+	rows, err := s.db.QueryContext(ctx, `SELECT minute/?, outcome, sum(n) FROM site_traffic WHERE minute>=? AND (?='' OR site=?) GROUP BY 1,2`, step, first*step, site, site)
 	if err != nil {
 		return nil, err
 	}
@@ -293,14 +316,14 @@ func (s *Store) Overview(ctx context.Context, span time.Duration, buckets int) (
 	}
 	since := first * step * 60000
 	for name, q := range map[string]string{
-		"rules":     `SELECT rule_id, max(rule_name), count(*) FROM events WHERE time>=? GROUP BY source, rule_id`,
-		"ips":       `SELECT ip, max(country), count(*) FROM events WHERE time>=? GROUP BY ip`,
-		"paths":     `SELECT path, '', count(*) FROM events WHERE time>=? GROUP BY path`,
-		"countries": `SELECT country, '', count(*) FROM events WHERE time>=? AND country<>'' GROUP BY country`,
-		"agents":    `SELECT ua, '', count(*) FROM events WHERE time>=? GROUP BY ua`,
+		"rules":     `SELECT rule_id, max(rule_name), count(*) FROM events WHERE time>=?1 AND (?2='' OR site=?2) GROUP BY source, rule_id`,
+		"ips":       `SELECT ip, max(country), count(*) FROM events WHERE time>=?1 AND (?2='' OR site=?2) GROUP BY ip`,
+		"paths":     `SELECT path, '', count(*) FROM events WHERE time>=?1 AND (?2='' OR site=?2) GROUP BY path`,
+		"countries": `SELECT country, '', count(*) FROM events WHERE time>=?1 AND (?2='' OR site=?2) AND country<>'' GROUP BY country`,
+		"agents":    `SELECT ua, '', count(*) FROM events WHERE time>=?1 AND (?2='' OR site=?2) GROUP BY ua`,
 	} {
 		o.Top[name] = []Top{}
-		rows, err := s.db.QueryContext(ctx, q+` ORDER BY 3 DESC LIMIT 8`, since)
+		rows, err := s.db.QueryContext(ctx, q+` ORDER BY 3 DESC LIMIT 8`, since, site)
 		if err != nil {
 			return nil, err
 		}
@@ -319,4 +342,48 @@ func (s *Store) Overview(ctx context.Context, span time.Duration, buckets int) (
 		}
 	}
 	return o, nil
+}
+
+// Audit is an entry in the history of administrative actions. Entries about
+// policy changes keep the resulting policy, so that it can be restored.
+type Audit struct {
+	ID         int64  `json:"id"`
+	Time       int64  `json:"time"`
+	IP         string `json:"ip"`
+	Summary    string `json:"summary"`
+	Restorable bool   `json:"restorable"`
+}
+
+const keepAudit = 500
+
+func (s *Store) AddAudit(ip, summary, policy string) error {
+	if _, err := s.db.Exec(`INSERT INTO audit(time,ip,summary,policy) VALUES(?,?,?,?)`, time.Now().UnixMilli(), ip, clip(summary, 1000), policy); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM audit WHERE id <= (SELECT max(id) FROM audit) - ?`, keepAudit)
+	return err
+}
+
+func (s *Store) ListAudit(ctx context.Context) ([]Audit, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,time,ip,summary,policy<>'' FROM audit ORDER BY id DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Audit{}
+	for rows.Next() {
+		var a Audit
+		if err := rows.Scan(&a.ID, &a.Time, &a.IP, &a.Summary, &a.Restorable); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AuditPolicy returns the policy stored with an entry.
+func (s *Store) AuditPolicy(ctx context.Context, id int64) (string, error) {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT policy FROM audit WHERE id=? AND policy<>''`, id).Scan(&p)
+	return p, err
 }

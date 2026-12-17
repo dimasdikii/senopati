@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"senopati/internal/brand"
+	"senopati/internal/challenge"
 	"senopati/internal/config"
 	"senopati/internal/events"
 	"senopati/internal/geo"
+	"senopati/internal/ipset"
 	"senopati/internal/policy"
 )
 
@@ -46,6 +48,8 @@ type fixture struct {
 	body   string
 	status int
 	answer string
+	raw    bool // do not attach a pass automatically
+	sites  []policy.Site
 }
 
 // setup starts an engine in front of a recording upstream.
@@ -71,6 +75,7 @@ func setup(t *testing.T, edit func(*policy.Policy)) *fixture {
 		t.Fatal(err)
 	}
 	db, _ := geo.Open("", "")
+	f.sites = cfg.Sites
 	f.e = New(cfg, []byte("test-key"), db, f.ev, noDNS{}, dir)
 	f.apply(edit)
 	f.front = httptest.NewServer(f.e)
@@ -81,6 +86,7 @@ func setup(t *testing.T, edit func(*policy.Policy)) *fixture {
 func (f *fixture) apply(edit func(*policy.Policy)) {
 	f.t.Helper()
 	p := policy.Default()
+	p.Sites = []policy.Site{f.sites[0]}
 	if edit != nil {
 		edit(p)
 	}
@@ -113,6 +119,12 @@ func (f *fixture) do(method, target, body string, opts ...opt) (*http.Response, 
 	}
 	for _, o := range opts {
 		o(r)
+	}
+	// Most tests look at what comes after the opening page.
+	if !f.raw && r.Header.Get("Cookie") == "" {
+		ip := ipset.ClientKey(netip.MustParseAddr(r.Header.Get("X-Real-IP")))
+		c := challenge.Client{IP: ip.String(), UserAgent: r.UserAgent(), Host: strings.ToLower(r.Host)}
+		r.Header.Set("Cookie", brand.PassCookie+"="+f.e.issuer.Pass(c, time.Hour))
 	}
 	f.last, f.body = nil, ""
 	resp, err := http.DefaultTransport.RoundTrip(r)
@@ -278,7 +290,9 @@ func (f *fixture) solve(page string, opts ...opt) *http.Response {
 }
 
 func TestChallengeFlow(t *testing.T) {
-	f := setup(t, func(p *policy.Policy) {
+	f := setup(t, nil)
+	f.raw = true
+	f.apply(func(p *policy.Policy) {
 		p.SecurityLevel = "under_attack"
 		p.Challenge.UnderAttackDifficulty = 8
 		p.Access = []policy.Access{{Value: "203.0.113.50", Action: policy.Challenge}}
@@ -320,6 +334,7 @@ func TestChallengeFlow(t *testing.T) {
 func TestBots(t *testing.T) {
 	f := setup(t, nil)
 	f.want(403, "GET", "/", "", hdr("User-Agent", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"))
+	f.raw = true
 	f.want(403, "GET", "/", "", hdr("User-Agent", "Mozilla/5.0 (compatible; GPTBot/1.2)"))
 	f.want(403, "GET", "/", "", hdr("User-Agent", "sqlmap/1.8"))
 	f.want(200, "GET", "/", "", hdr("User-Agent", "curl/8.5.0")) // level low lets tools through
@@ -396,7 +411,7 @@ func TestListFeed(t *testing.T) {
 
 func TestUpstreamDown(t *testing.T) {
 	f := setup(t, nil)
-	f.e.cfg.Sites[0].URL.Host = "127.0.0.1:1"
+	f.apply(func(p *policy.Policy) { p.Sites[0].Upstream = "http://127.0.0.1:1" })
 	resp, _ := f.do("GET", "/", "")
 	if resp.StatusCode != 502 {
 		t.Errorf("status %d", resp.StatusCode)
@@ -414,7 +429,7 @@ func TestStreaming(t *testing.T) {
 	defer up.Close()
 	defer close(release)
 	f := setup(t, nil)
-	f.e.cfg.Sites[0].URL.Host = strings.TrimPrefix(up.URL, "http://")
+	f.apply(func(p *policy.Policy) { p.Sites[0].Upstream = up.URL })
 	r, _ := http.NewRequest("GET", f.front.URL+"/events", nil)
 	r.Host = "example.com"
 	r.Header.Set("User-Agent", chrome)
@@ -438,5 +453,144 @@ func TestStreaming(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Error("event stream is buffered")
+	}
+}
+
+func TestWelcomePage(t *testing.T) {
+	f := setup(t, nil)
+	f.raw = true
+	gated := func(want bool, name, method, path string, opts ...opt) {
+		t.Helper()
+		resp, body := f.do(method, path, "", opts...)
+		if got := strings.Contains(body, "Protected by SENOPATI"); got != want || (f.last == nil) != want {
+			t.Errorf("%s: page shown %v, want %v (status %d)", name, got, want, resp.StatusCode)
+		}
+		if want && !strings.Contains(body, `href="https://senopati.id"`) {
+			t.Errorf("%s: no link", name)
+		}
+		if !strings.HasPrefix(resp.Header.Get(brand.ProtectedHeader), brand.Name) {
+			t.Errorf("%s: no %s header", name, brand.ProtectedHeader)
+		}
+	}
+	gated(true, "browser", "GET", "/")
+	// Nothing in the policy turns it off.
+	f.apply(func(p *policy.Policy) {
+		p.SecurityLevel, p.Managed.Mode = "off", "off"
+		p.Sites[0].SecurityLevel, p.Sites[0].Managed = "off", "off"
+		p.Access = []policy.Access{{Value: "203.0.113.7", Action: policy.Allow}}
+		p.Rules = []policy.Rule{{ID: "a", Name: "a", Enabled: true, Action: policy.Allow, Expression: "true"}}
+	})
+	gated(true, "everything off", "GET", "/")
+	gated(true, "top-level navigation", "GET", "/", hdr("Sec-Fetch-Dest", "document"), hdr("Accept", "*/*"))
+	gated(false, "subresource", "GET", "/a.css", hdr("Sec-Fetch-Dest", "style"))
+	gated(false, "fetch", "GET", "/api", hdr("Sec-Fetch-Dest", "empty"))
+	gated(false, "API client", "GET", "/api", hdr("User-Agent", "okhttp/4"), hdr("Accept", "application/json"))
+	gated(false, "link preview", "GET", "/", hdr("User-Agent", "facebookexternalhit/1.1"))
+	gated(false, "payment callback", "POST", "/callback")
+	gated(false, "certificate renewal", "GET", "/.well-known/acme-challenge/x")
+
+	_, page := f.do("GET", "/", "")
+	resp := f.solve(page)
+	if resp.StatusCode != 204 {
+		t.Fatalf("cannot be solved: %d", resp.StatusCode)
+	}
+	c := resp.Cookies()[0]
+	gated(false, "returning visitor", "GET", "/", hdr("Cookie", c.Name+"="+c.Value))
+}
+
+func TestPerSite(t *testing.T) {
+	const sqli = "/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+	f := setup(t, func(p *policy.Policy) {
+		up := p.Sites[0].Upstream
+		p.Sites = []policy.Site{
+			{Hosts: []string{"example.com"}, Upstream: up},
+			{Hosts: []string{"*.example.com"}, Upstream: up, Managed: "log"},
+			{Hosts: []string{"api.example.com"}, Upstream: up, Managed: "off", SecurityLevel: "high"},
+		}
+	})
+	host := func(h string) opt { return func(r *http.Request) { r.Host = h } }
+	f.want(403, "GET", sqli, "")
+	f.want(200, "GET", sqli, "", host("blog.example.com"))
+	f.want(200, "GET", sqli, "", host("api.example.com"))
+	f.want(403, "GET", "/", "", host("api.example.com"), hdr("User-Agent", "okhttp/4"), hdr("Cookie", "x=1"))
+	f.want(200, "GET", "/", "", host("blog.example.com"), hdr("User-Agent", "okhttp/4"))
+	f.ev.Flush()
+	o, err := f.ev.Overview(t.Context(), "api.example.com", time.Hour, 60)
+	if err != nil || o.Totals[events.Allowed] != 1 || o.Totals[events.Challenged] != 1 {
+		t.Errorf("site statistics: %+v %v", o.Totals, err)
+	}
+	list, _ := f.ev.List(t.Context(), events.Filter{Site: "*.example.com", Limit: 10})
+	if len(list) != 1 || list[0].Action != "log" {
+		t.Errorf("site events: %+v", list)
+	}
+}
+
+func TestGroupsHotlinkHeaders(t *testing.T) {
+	const sqli = "/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+	f := setup(t, func(p *policy.Policy) {
+		p.Managed.DisabledGroups = []int{942}
+		p.Hotlink.Enabled, p.Hotlink.Allowed = true, []string{"mitra.test"}
+		p.Headers = policy.Headers{HSTS: true, NoSniff: true, FrameOptions: "DENY", HideServer: true}
+	})
+	f.want(200, "GET", sqli, "")
+	f.want(403, "GET", "/?q=<script>alert(1)</script>", "")
+	f.want(403, "GET", "/foto.JPG", "", hdr("Referer", "https://pencuri.test/x"))
+	f.want(403, "GET", "/foto.jpg", "", hdr("Referer", "https://example.com.pencuri.test/"))
+	for _, ref := range []string{"", "https://example.com/a", "https://cdn.mitra.test/"} {
+		f.want(200, "GET", "/foto.jpg", "", hdr("Referer", ref))
+	}
+	f.want(200, "GET", "/artikel", "", hdr("Referer", "https://pencuri.test/x"))
+	resp, _ := f.do("GET", "/", "", hdr("X-Forwarded-Proto", "https"))
+	for k, v := range map[string]string{"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Strict-Transport-Security": "max-age=31536000"} {
+		if resp.Header.Get(k) != v {
+			t.Errorf("%s: %q", k, resp.Header.Get(k))
+		}
+	}
+	if resp, _ := f.do("GET", "/", ""); resp.Header.Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS sent over plain HTTP")
+	}
+}
+
+func TestAutoAttack(t *testing.T) {
+	f := setup(t, func(p *policy.Policy) {
+		p.AutoAttack = policy.AutoAttack{Enabled: true, RequestsPerMinute: 100, Minutes: 5}
+	})
+	api := hdr("User-Agent", "okhttp/4")
+	f.e.checkTraffic(99, 0)
+	f.want(200, "GET", "/api", "", api, hdr("Cookie", "x=1"))
+	f.e.checkTraffic(100, 0)
+	if f.e.AutoAttackUntil() == 0 {
+		t.Fatal("spike ignored")
+	}
+	f.want(403, "GET", "/api", "", api, hdr("Cookie", "x=1"))
+	f.e.StopAutoAttack()
+	f.want(200, "GET", "/api", "", api, hdr("Cookie", "x=1"))
+}
+
+func TestTrace(t *testing.T) {
+	f := setup(t, func(p *policy.Policy) {
+		p.RateLimits = []policy.RateLimit{{ID: "x", Name: "x", Enabled: true, Expression: "true", By: []string{"ip"}, Requests: 1, Period: 60, Action: policy.Block, Duration: 60}}
+	})
+	in := TraceInput{Method: "POST", URL: "https://example.com/login", IP: "203.0.113.7", Headers: map[string]string{"User-Agent": chrome, "Accept-Language": "id", "Content-Type": "application/x-www-form-urlencoded"}, Body: "q=<script>alert(1)</script>"}
+	for range 3 { // must not use up the rate limit
+		tr, err := f.e.Trace(t.Context(), in)
+		if err != nil || tr.Action != "block" || tr.Steps[len(tr.Steps)-1].Source != "managed" {
+			t.Fatalf("%+v %v", tr, err)
+		}
+	}
+	in.Method, in.Body, in.Headers["Accept"] = "GET", "", "text/html"
+	if tr, _ := f.e.Trace(t.Context(), in); tr.Action != "welcome" {
+		t.Errorf("page view: %+v", tr)
+	}
+	in.URL = "https://lain.test/"
+	if _, err := f.e.Trace(t.Context(), in); err == nil {
+		t.Error("unknown host accepted")
+	}
+	f.ev.Flush()
+	if l, _ := f.ev.List(t.Context(), events.Filter{Limit: 5}); len(l) != 0 {
+		t.Errorf("trace recorded %d events", len(l))
+	}
+	if f.last != nil {
+		t.Error("trace reached the upstream")
 	}
 }

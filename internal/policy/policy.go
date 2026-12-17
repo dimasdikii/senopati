@@ -33,6 +33,7 @@ const (
 type Policy struct {
 	// SecurityLevel sets how low a bot score must be to trigger a challenge.
 	SecurityLevel string       `yaml:"security_level" json:"security_level"`
+	Sites         []Site       `yaml:"sites" json:"sites"`
 	Managed       Managed      `yaml:"managed" json:"managed"`
 	Bots          Bots         `yaml:"bots" json:"bots"`
 	Challenge     ChallengeCfg `yaml:"challenge" json:"challenge"`
@@ -41,6 +42,61 @@ type Policy struct {
 	Lists         []List       `yaml:"lists" json:"lists"`
 	Rules         []Rule       `yaml:"rules" json:"rules"`
 	RateLimits    []RateLimit  `yaml:"rate_limits" json:"rate_limits"`
+	AutoAttack    AutoAttack   `yaml:"auto_attack" json:"auto_attack"`
+	Hotlink       Hotlink      `yaml:"hotlink" json:"hotlink"`
+	Headers       Headers      `yaml:"headers" json:"headers"`
+	Pages         Pages        `yaml:"pages" json:"pages"`
+	Notify        Notify       `yaml:"notify" json:"notify"`
+}
+
+// Site maps host names to the application behind them. Empty overrides follow
+// the global setting.
+type Site struct {
+	Hosts              []string `yaml:"hosts" json:"hosts"`
+	Upstream           string   `yaml:"upstream" json:"upstream"`
+	InsecureSkipVerify bool     `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
+	SecurityLevel      string   `yaml:"security_level,omitempty" json:"security_level"`
+	Managed            string   `yaml:"managed,omitempty" json:"managed"`
+}
+
+// AutoAttack raises the security level to under_attack during a traffic spike.
+type AutoAttack struct {
+	Enabled           bool `yaml:"enabled" json:"enabled"`
+	RequestsPerMinute int  `yaml:"requests_per_minute" json:"requests_per_minute"`
+	Minutes           int  `yaml:"minutes" json:"minutes"`
+}
+
+// Hotlink refuses media requests that other websites embed.
+type Hotlink struct {
+	Enabled    bool     `yaml:"enabled" json:"enabled"`
+	Extensions []string `yaml:"extensions" json:"extensions"`
+	Allowed    []string `yaml:"allowed" json:"allowed"` // domains, subdomains included
+}
+
+// Headers adds security headers that the application did not set itself.
+type Headers struct {
+	HSTS           bool   `yaml:"hsts" json:"hsts"`
+	NoSniff        bool   `yaml:"no_sniff" json:"no_sniff"`
+	FrameOptions   string `yaml:"frame_options" json:"frame_options"`     // "", SAMEORIGIN or DENY
+	ReferrerPolicy string `yaml:"referrer_policy" json:"referrer_policy"` // "" leaves it alone
+	HideServer     bool   `yaml:"hide_server" json:"hide_server"`
+}
+
+// Pages customizes what a refused visitor sees.
+type Pages struct {
+	Message string `yaml:"message" json:"message"`
+	Contact string `yaml:"contact" json:"contact"` // e-mail address or URL
+}
+
+type Notify struct {
+	Type    string `yaml:"type" json:"type"` // "", discord, slack, telegram or webhook
+	URL     string `yaml:"url" json:"url"`
+	Token   string `yaml:"token" json:"token"`     // Telegram bot token
+	ChatID  string `yaml:"chat_id" json:"chat_id"` // Telegram
+	Bans    bool   `yaml:"bans" json:"bans"`
+	Attacks bool   `yaml:"attacks" json:"attacks"`
+	// BlockedPerMinute is the number of refused requests that counts as an attack.
+	BlockedPerMinute int `yaml:"blocked_per_minute" json:"blocked_per_minute"`
 }
 
 // Managed configures the OWASP Core Rule Set.
@@ -52,6 +108,7 @@ type Managed struct {
 	InspectResponse bool     `yaml:"inspect_response" json:"inspect_response"`
 	AllowedMethods  []string `yaml:"allowed_methods" json:"allowed_methods"`
 	DisabledRules   []int    `yaml:"disabled_rules" json:"disabled_rules"`
+	DisabledGroups  []int    `yaml:"disabled_groups" json:"disabled_groups"` // e.g. 942 for all of 942xxx
 }
 
 type Bots struct {
@@ -118,13 +175,22 @@ type RateLimit struct {
 	Program *expr.Program `yaml:"-" json:"-"`
 }
 
-// Threshold maps the security level to the bot score below which a client is
-// challenged. Under attack everyone but verified bots is.
-func (p *Policy) Threshold() int64 {
-	return map[string]int64{"off": 0, "low": 10, "medium": 30, "high": 60, "under_attack": 100}[p.SecurityLevel]
-}
+// UnderAttack is the level at which everyone but verified bots is challenged.
+const UnderAttack = "under_attack"
 
-func (p *Policy) UnderAttack() bool { return p.SecurityLevel == "under_attack" }
+var levels = map[string]int64{"off": 0, "low": 10, "medium": 30, "high": 60, UnderAttack: 100}
+
+// Threshold is the bot score below which a client is challenged at a level.
+func Threshold(level string) int64 { return levels[level] }
+
+// Groups are the parts of the rule set that can be switched off as a whole.
+var Groups = map[int]string{
+	911: "Method HTTP", 913: "Scanner", 920: "Kepatuhan protokol HTTP", 921: "Serangan protokol HTTP", 922: "Multipart",
+	930: "Local file inclusion", 931: "Remote file inclusion", 932: "Remote code execution", 933: "PHP", 934: "Node.js, SSRF, template",
+	941: "Cross-site scripting (XSS)", 942: "SQL injection", 943: "Session fixation", 944: "Java dan Log4Shell",
+	950: "Kebocoran data umum", 951: "Pesan error SQL", 952: "Kebocoran Java", 953: "Kebocoran PHP", 954: "Kebocoran IIS",
+	955: "Web shell", 956: "Kebocoran Ruby",
+}
 
 // Compiled is an immutable, validated policy ready for evaluation.
 type Compiled struct {
@@ -164,8 +230,14 @@ func between(name string, v, lo, hi int) error {
 func (p *Policy) Compile() (*Compiled, error) {
 	c := &Compiled{Policy: p, AccessASN: map[int64]Access{}, AccessCountry: map[string]Access{}, Static: map[string]*ipset.Map[struct{}]{}}
 
-	if !oneOf(p.SecurityLevel, "off", "low", "medium", "high", "under_attack") {
+	if _, ok := levels[p.SecurityLevel]; !ok {
 		return nil, fmt.Errorf("security_level %q tidak dikenal", p.SecurityLevel)
+	}
+	if err := p.CheckSites(); err != nil {
+		return nil, err
+	}
+	if err := p.checkExtras(); err != nil {
+		return nil, err
 	}
 	if !oneOf(p.Managed.Mode, "block", "log", "off") {
 		return nil, fmt.Errorf("managed.mode %q tidak dikenal", p.Managed.Mode)
@@ -196,6 +268,11 @@ func (p *Policy) Compile() (*Compiled, error) {
 	for _, id := range p.Managed.DisabledRules {
 		if id < 1 {
 			return nil, fmt.Errorf("managed.disabled_rules: %d tidak valid", id)
+		}
+	}
+	for _, g := range p.Managed.DisabledGroups {
+		if Groups[g] == "" {
+			return nil, fmt.Errorf("managed.disabled_groups: %d tidak dikenal", g)
 		}
 	}
 	for name, a := range map[string]Action{"bots.verified": p.Bots.Verified, "bots.impersonator": p.Bots.Impersonator, "bots.ai": p.Bots.AI} {
@@ -344,6 +421,11 @@ func Default() *Policy {
 		Bots:      Bots{Verified: Allow, Impersonator: Block, AI: Challenge},
 		Challenge: ChallengeCfg{Difficulty: 16, UnderAttackDifficulty: 19, PassMinutes: 1440, BindIP: true},
 		AutoBan:   AutoBan{Blocks: 20, Period: 60, Duration: 600},
+
+		AutoAttack: AutoAttack{RequestsPerMinute: 6000, Minutes: 15},
+		Hotlink:    Hotlink{Extensions: []string{"jpg", "jpeg", "png", "gif", "webp", "avif", "mp4", "webm"}},
+		Headers:    Headers{HideServer: true},
+		Notify:     Notify{Bans: true, Attacks: true, BlockedPerMinute: 300},
 		Rules: []Rule{{
 			ID: "sensitive-files", Name: "Blokir akses file sensitif", Enabled: true, Action: Block,
 			Expression: `lower(http.request.uri.path) matches "/(\.git|\.svn|\.hg|\.env[^/]*|\.htpasswd|\.aws|\.ssh)(/|$)" or lower(http.request.uri.path) matches "\.(sql|bak|swp)(\.(gz|zip))?$"`,

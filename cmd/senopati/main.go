@@ -87,7 +87,7 @@ func check(cfg *config.Config) error {
 	} else if err != nil {
 		return err
 	}
-	p, err := policy.Decode(b)
+	p, err := policy.Decode(b, cfg.Sites)
 	if err != nil {
 		return err
 	}
@@ -155,6 +155,10 @@ func run(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	tokenFile := filepath.Join(cfg.DataDir, "admin-token")
+	if os.Getenv(brand.EnvPrefix+"ADMIN_TOKEN") != "" {
+		tokenFile = ""
+	}
 	key, err := secret(cfg, "SIGNING_KEY", "signing.key")
 	if err != nil {
 		return err
@@ -168,7 +172,7 @@ func run(cfg *config.Config) error {
 		return err
 	}
 	eng := engine.New(cfg, []byte(key), db, ev, nil, filepath.Join(cfg.DataDir, "lists"))
-	store, err := policy.Open(policyFile(cfg), eng.Apply)
+	store, err := policy.Open(policyFile(cfg), cfg.Sites, eng.Apply)
 	if err != nil {
 		return err
 	}
@@ -196,7 +200,7 @@ func run(cfg *config.Config) error {
 
 	logger := slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)
 	waf := &http.Server{Handler: eng, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, ErrorLog: logger}
-	adm := &http.Server{Handler: admin.New(cfg, token, store, eng, ev, db).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, ErrorLog: logger}
+	adm := &http.Server{Handler: admin.New(cfg, token, tokenFile, store, eng, ev, db).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, ErrorLog: logger}
 	failed := make(chan error, 2)
 	go func() { failed <- waf.Serve(front) }()
 	go func() { failed <- adm.Serve(back) }()

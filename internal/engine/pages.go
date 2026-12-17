@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"senopati/internal/brand"
 	"senopati/internal/events"
@@ -32,7 +33,12 @@ type page struct {
 	Kind   string // blocked, limited, nosite, upstream, challenge
 	Ray    string
 	data   any
+	custom *policy.Pages
 }
+
+// welcomeTime is how long the opening page stays visible even if the browser
+// finishes the check sooner; a flash of it would only look like a glitch.
+const welcomeTime = 1500 * time.Millisecond
 
 type text struct{ title, body string }
 
@@ -42,21 +48,21 @@ var texts = map[string]map[string]text{
 		"limited":   {"Terlalu banyak permintaan", "Anda mengirim permintaan terlalu cepat. Tunggu sebentar, lalu coba lagi."},
 		"nosite":    {"Halaman tidak ditemukan", "Tidak ada situs yang dikonfigurasi untuk alamat ini."},
 		"upstream":  {"Situs sedang tidak bisa dihubungi", "Server di balik situs ini tidak merespons. Coba lagi beberapa saat lagi."},
-		"challenge": {"Memeriksa browser Anda", "Pemeriksaan singkat ini berjalan otomatis untuk menyaring bot. Anda akan diteruskan begitu selesai."},
+		"challenge": {"Protected by " + brand.Name, "Memeriksa keamanan koneksi Anda. Anda akan diteruskan secara otomatis."},
 	},
 	"en": {
 		"blocked":   {"Access denied", "This request was blocked because it looks harmful to the site. If you think this is a mistake, contact the site owner and include the ID below."},
 		"limited":   {"Too many requests", "You are sending requests too quickly. Wait a moment, then try again."},
 		"nosite":    {"Page not found", "No site is configured for this address."},
 		"upstream":  {"The site can't be reached", "The server behind this site is not responding. Try again in a moment."},
-		"challenge": {"Checking your browser", "This short check runs automatically to filter out bots. You will continue as soon as it finishes."},
+		"challenge": {"Protected by " + brand.Name, "Checking the security of your connection. You will continue automatically."},
 	},
 }
 
 var strs = map[string]map[string]string{
-	"id": {"wait": "Mohon tunggu…", "noscript": "Aktifkan JavaScript untuk melanjutkan.", "protected": "Dilindungi oleh",
+	"id": {"wait": "Mohon tunggu…", "noscript": "Aktifkan JavaScript untuk melanjutkan.", "contact": "Hubungi pengelola situs",
 		"retry": "Coba lagi", "failed": "Pemeriksaan gagal.", "cookies": "Aktifkan cookie untuk melanjutkan."},
-	"en": {"wait": "Please wait…", "noscript": "Enable JavaScript to continue.", "protected": "Protected by",
+	"en": {"wait": "Please wait…", "noscript": "Enable JavaScript to continue.", "contact": "Contact the site owner",
 		"retry": "Try again", "failed": "The check failed.", "cookies": "Enable cookies to continue."},
 }
 
@@ -90,7 +96,18 @@ func (e *Engine) page(w http.ResponseWriter, r *http.Request, p page) {
 	s := strs[lang]
 	data := map[string]any{
 		"Lang": lang, "Title": t.title, "Body": t.body, "Ray": p.Ray, "Brand": brand.Name, "Logo": brand.PathPrefix + "logo.png",
-		"Style": template.CSS(pageCSS), "Nonce": nonce, "Protected": s["protected"],
+		"Style": template.CSS(pageCSS), "Nonce": nonce, "URL": brand.URL, "Host": hostname(r.Host),
+	}
+	if c := p.custom; c != nil {
+		if c.Message != "" && p.Kind == "blocked" {
+			data["Body"] = c.Message
+		}
+		if c.Contact != "" {
+			data["ContactText"], data["Contact"] = s["contact"], c.Contact
+			if !strings.Contains(c.Contact, "://") {
+				data["Contact"] = "mailto:" + c.Contact
+			}
+		}
 	}
 	if p.Kind == "challenge" {
 		data["Script"], data["Data"], data["Wait"], data["NoScript"] = template.JS(challengeJS), p.data, s["wait"], s["noscript"]
@@ -112,14 +129,14 @@ func (e *Engine) page(w http.ResponseWriter, r *http.Request, p page) {
 
 func (e *Engine) challengePage(w http.ResponseWriter, rq *request) {
 	bits := rq.st.Challenge.Difficulty
-	if rq.st.UnderAttack() {
+	if e.level(rq.st, rq.site) == policy.UnderAttack {
 		bits = rq.st.Challenge.UnderAttackDifficulty
 	}
 	s := strs[language(rq.Req)]
 	tok, nonce := e.issuer.Challenge(rq.client, bits)
 	w.Header().Set(brand.MitigatedHeader, "challenge")
 	e.page(w, rq.Req, page{Status: http.StatusForbidden, Kind: "challenge", Ray: rq.ray, data: map[string]any{
-		"token": tok, "nonce": nonce, "bits": bits, "verify": brand.PathPrefix + "verify",
+		"token": tok, "nonce": nonce, "bits": bits, "verify": brand.PathPrefix + "verify", "show": welcomeTime.Milliseconds(),
 		"retry": s["retry"], "failed": s["failed"], "cookies": s["cookies"],
 	}})
 }
@@ -140,6 +157,10 @@ func (e *Engine) verify(w http.ResponseWriter, rq *request) {
 	err := json.NewDecoder(io.LimitReader(rq.Req.Body, 4096)).Decode(&in)
 	var pass string
 	ttl := rq.st.Challenge.PassTTL()
+	// An allowed address may run automated browsers, for tests and monitoring.
+	if a, ok := rq.accessRule(); ok && a.Action == policy.Allow {
+		in.Automated = false
+	}
 	if err == nil && in.Automated {
 		err = fmt.Errorf("browser dikendalikan otomatis")
 	}
@@ -147,12 +168,12 @@ func (e *Engine) verify(w http.ResponseWriter, rq *request) {
 		pass, err = e.issuer.Solve(in.Token, in.Counter, rq.client, ttl)
 	}
 	if err != nil {
-		e.events.Count(events.Failed)
+		e.events.Count(rq.site.Name(), events.Failed)
 		e.record(rq, &verdict{action: policy.Block, source: "challenge", id: "challenge", name: "Challenge gagal: " + err.Error()})
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	e.events.Count(events.Solved)
+	e.events.Count(rq.site.Name(), events.Solved)
 	http.SetCookie(w, &http.Cookie{Name: brand.PassCookie, Value: pass, Path: "/", MaxAge: int(ttl.Seconds()),
 		HttpOnly: true, Secure: rq.TLS, SameSite: http.SameSiteLaxMode})
 	w.WriteHeader(http.StatusNoContent)

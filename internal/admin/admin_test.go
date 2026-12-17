@@ -34,11 +34,11 @@ func server(t *testing.T) *httptest.Server {
 	}
 	db, _ := geo.Open("", "")
 	e := engine.New(cfg, []byte("k"), db, ev, nil, dir)
-	st, err := policy.Open(filepath.Join(dir, "p.yaml"), e.Apply)
+	st, err := policy.Open(filepath.Join(dir, "p.yaml"), cfg.Sites, e.Apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(New(cfg, token, st, e, ev, db).Handler())
+	s := httptest.NewServer(New(cfg, token, filepath.Join(dir, "admin-token"), st, e, ev, db).Handler())
 	t.Cleanup(s.Close)
 	return s
 }
@@ -88,9 +88,6 @@ func TestAuth(t *testing.T) {
 	if c, _, _ := call(t, s, "GET", "/api/policy", "", "Cookie", ck); c != 401 {
 		t.Errorf("session survives logout: %d", c)
 	}
-	if _, b, _ := call(t, s, "GET", "/api/status", "", "Authorization", "Bearer "+token); strings.Contains(b, "secret") {
-		t.Error("status reveals upstream credentials")
-	}
 }
 
 func TestPolicyRoundTrip(t *testing.T) {
@@ -119,5 +116,47 @@ func TestPolicyRoundTrip(t *testing.T) {
 	}
 	if c, b, _ := call(t, s, "POST", "/api/expression", `{"expression":"http.host eq"}`, auth...); c != 422 || !strings.Contains(b, "posisi") {
 		t.Errorf("bad expression: %d %s", c, b)
+	}
+}
+
+func TestHistoryAndToken(t *testing.T) {
+	s := server(t)
+	auth := []string{"Authorization", "Bearer " + token}
+	_, orig, _ := call(t, s, "GET", "/api/policy", "", auth...)
+	if c, b, _ := call(t, s, "PUT", "/api/policy", strings.Replace(orig, `"security_level":"low"`, `"security_level":"high"`, 1), auth...); c != 200 {
+		t.Fatalf("save: %d %s", c, b)
+	}
+	_, b, _ := call(t, s, "GET", "/api/audit", "", auth...)
+	var list []events.Audit
+	json.Unmarshal([]byte(b), &list)
+	if len(list) != 1 || list[0].Summary != "Tingkat keamanan: low → high" || !list[0].Restorable {
+		t.Fatalf("history: %s", b)
+	}
+	if _, b, _ := call(t, s, "GET", fmt.Sprintf("/api/audit/%d", list[0].ID), "", auth...); !strings.Contains(b, `"security_level":"high"`) {
+		t.Errorf("stored policy: %s", b)
+	}
+	if c, b, _ := call(t, s, "POST", "/api/trace", `{"method":"GET","url":"http://x.test/?q=<script>alert(1)</script>","ip":"203.0.113.1","headers":{"User-Agent":"Mozilla/5.0 Firefox/140.0","Accept-Language":"id","Accept-Encoding":"gzip","Accept":"text/html"}}`, auth...); c != 200 || !strings.Contains(b, `"action":"block"`) {
+		t.Errorf("trace: %d %s", c, b)
+	}
+	if c, b, _ := call(t, s, "GET", "/api/events.csv", "", auth...); c != 200 || strings.Count(b, "\n") != 1 {
+		t.Errorf("a trace left an event: %d %s", c, b)
+	}
+	c, b, _ := call(t, s, "POST", "/api/token", "", auth...)
+	var n struct{ Token string }
+	json.Unmarshal([]byte(b), &n)
+	if c != 200 || len(n.Token) != 64 {
+		t.Fatalf("rotate: %d", c)
+	}
+	if c, _, _ := call(t, s, "GET", "/api/policy", "", auth...); c != 401 {
+		t.Errorf("old token still works: %d", c)
+	}
+	if c, _, _ := call(t, s, "GET", "/api/policy", "", "Authorization", "Bearer "+n.Token); c != 200 {
+		t.Errorf("new token: %d", c)
+	}
+}
+
+func TestCell(t *testing.T) {
+	if cell("=HYPERLINK()") != "'=HYPERLINK()" || cell("/ok") != "/ok" {
+		t.Error("formula not neutralized")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,6 +25,8 @@ var ErrConflict = errors.New("policy sudah diubah pihak lain, muat ulang dulu")
 // Store keeps policy.yaml and the running policy in step.
 type Store struct {
 	file string
+	// seed supplies the sites of a policy that does not define any.
+	seed []Site
 	// apply activates a policy. If it fails the previous one stays in force.
 	apply func(*Compiled) error
 
@@ -33,10 +36,12 @@ type Store struct {
 }
 
 // Open loads file, creating it with the default policy if it does not exist.
-func Open(file string, apply func(*Compiled) error) (*Store, error) {
-	s := &Store{file: file, apply: apply}
+func Open(file string, seed []Site, apply func(*Compiled) error) (*Store, error) {
+	s := &Store{file: file, seed: seed, apply: apply}
 	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-		b, err := marshal(Default())
+		p := Default()
+		p.Sites = seed
+		b, err := marshal(p)
 		if err != nil {
 			return nil, err
 		}
@@ -59,13 +64,16 @@ func marshal(p *Policy) ([]byte, error) {
 }
 
 // Decode parses and validates a policy document. Missing sections keep their defaults.
-func Decode(b []byte) (*Compiled, error) {
+func Decode(b []byte, seed []Site) (*Compiled, error) {
 	p := Default()
 	p.Rules, p.RateLimits = nil, nil
 	d := yaml.NewDecoder(bytes.NewReader(b))
 	d.KnownFields(true)
 	if err := d.Decode(p); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
+	}
+	if p.Sites == nil {
+		p.Sites = slices.Clone(seed)
 	}
 	return p.Compile()
 }
@@ -82,7 +90,7 @@ func (s *Store) Reload() error {
 	if rev == s.rev {
 		return nil
 	}
-	c, err := Decode(b)
+	c, err := Decode(b, s.seed)
 	if err != nil {
 		return fmt.Errorf("%s: %w", s.file, err)
 	}
