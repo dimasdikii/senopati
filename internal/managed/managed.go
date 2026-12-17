@@ -219,7 +219,8 @@ func (t *Tx) result(it *types.Interruption) *Result {
 			res.Score, _ = strconv.Atoi(s[1])
 			continue
 		}
-		if msg == "" || id >= 980000 && id < 990000 {
+		// 901-909 set the rule set up and 980 sums it up; neither describes an attack.
+		if msg == "" || id >= 900000 && id < 910000 || id >= 980000 && id < 990000 {
 			continue
 		}
 		ms = append(ms, scored{Match{id, msg, clip(m.Data(), 300), m.Rule().Severity().String()}, int(m.Rule().Severity())})
