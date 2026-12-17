@@ -1,0 +1,202 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { DownloadIcon, RefreshCwIcon, SearchIcon } from "lucide-react"
+
+import { ActionBadge, Choice, Expression, Nothing, PageHeader, Section } from "@/components/common"
+import { AccessForm } from "@/pages/access"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { api, type Access, type Match, type SecurityEvent } from "@/lib/api"
+import { ACTIONS, country, pick, SOURCES, time } from "@/lib/format"
+import { useStore } from "@/lib/store"
+
+const PERIODS = { "": "Semua waktu", "1": "1 jam terakhir", "24": "24 jam terakhir", "168": "7 hari terakhir" }
+
+export function EventsPage({ params }: { params: URLSearchParams }) {
+  const { policy } = useStore()
+  const [filter, setFilter] = useState({ q: params.get("q") ?? "", action: "", source: "", site: "", hours: "" })
+  const [list, setList] = useState<SecurityEvent[]>()
+  const [more, setMore] = useState(false)
+  const [open, setOpen] = useState<SecurityEvent>()
+  const [access, setAccess] = useState<Access>()
+  const latest = useRef(0)
+  const query = new URLSearchParams(filter).toString()
+
+  const load = useCallback(
+    async (before?: number) => {
+      const id = ++latest.current
+      const page = await api<SecurityEvent[]>(`events?${query}${before ? `&before=${before}` : ""}`).catch(() => undefined)
+      if (!page || id !== latest.current) return
+      setList((old) => (before && old ? [...old, ...page] : page))
+      setMore(page.length === 50)
+    },
+    [query]
+  )
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 200)
+    return () => clearTimeout(t)
+  }, [load])
+
+  const set = (k: keyof typeof filter) => (v: string) => setFilter({ ...filter, [k]: v })
+  return (
+    <>
+      <PageHeader title="Event" description="Setiap request yang diblokir, dikirimi challenge, atau dicatat.">
+        <Button variant="outline" asChild>
+          <a href={`/api/events.csv?${query}`} download>
+            <DownloadIcon data-icon="inline-start" />
+            Ekspor CSV
+          </a>
+        </Button>
+        <Button variant="outline" onClick={() => void load()}>
+          <RefreshCwIcon data-icon="inline-start" />
+          Muat ulang
+        </Button>
+      </PageHeader>
+      <Section>
+        <div className="mb-4 flex flex-wrap gap-2">
+          <InputGroup className="min-w-60 flex-1">
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput type="search" aria-label="Cari" placeholder="IP, ID request, path, host, negara, ID rule" value={filter.q} onChange={(e) => set("q")(e.target.value)} />
+          </InputGroup>
+          <Choice aria-label="Aksi" options={{ "": "Semua aksi", ...pick(ACTIONS, "block", "challenge", "log") }} value={filter.action} onValue={set("action")} />
+          <Choice aria-label="Sumber" options={{ "": "Semua sumber", ...SOURCES }} value={filter.source} onValue={set("source")} />
+          <Choice aria-label="Waktu" options={PERIODS} value={filter.hours} onValue={set("hours")} />
+          {policy.sites.length > 1 && <Choice aria-label="Situs" options={{ "": "Semua situs", ...Object.fromEntries(policy.sites.map((s) => [s.hosts[0], s.hosts[0]])) }} value={filter.site} onValue={set("site")} />}
+        </div>
+        {list?.length === 0 ? (
+          <Nothing title="Tidak ada event yang cocok">Ubah filter, atau tunggu sampai ada request yang ditahan.</Nothing>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Waktu</TableHead>
+                <TableHead>Aksi</TableHead>
+                <TableHead>IP</TableHead>
+                <TableHead>Request</TableHead>
+                <TableHead>Alasan</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list?.map((e) => (
+                <TableRow key={e.id} tabIndex={0} className="cursor-pointer" onClick={() => setOpen(e)} onKeyDown={(k) => k.key === "Enter" && setOpen(e)}>
+                  <TableCell className="text-muted-foreground tabular-nums">{time(e.time)}</TableCell>
+                  <TableCell>
+                    <ActionBadge action={e.action} />
+                  </TableCell>
+                  <TableCell>
+                    {e.ip} {e.country && <span className="text-muted-foreground">{e.country}</span>}
+                  </TableCell>
+                  <TableCell className="max-w-72 min-w-40 font-mono text-xs break-all whitespace-normal">
+                    {e.method} {e.path}
+                  </TableCell>
+                  <TableCell className="min-w-48 whitespace-normal">
+                    {e.rule_name || e.rule_id}
+                    <div className="text-xs text-muted-foreground">{SOURCES[e.source] ?? e.source}</div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {more && (
+          <div className="mt-4 text-center">
+            <Button variant="outline" onClick={() => void load(list!.at(-1)!.id)}>
+              Muat lebih banyak
+            </Button>
+          </div>
+        )}
+      </Section>
+      {open && (
+        <Detail
+          event={open}
+          onClose={() => setOpen(undefined)}
+          onAccess={(action) => {
+            setAccess({ value: open.ip, action, note: `Dari event ${open.ray}` })
+            setOpen(undefined)
+          }}
+        />
+      )}
+      {access && <AccessForm initial={access} onClose={() => setAccess(undefined)} />}
+    </>
+  )
+}
+
+function Detail({ event: e, onClose, onAccess }: { event: SecurityEvent; onClose: () => void; onAccess: (a: "allow" | "block") => void }) {
+  const rows: [string, React.ReactNode][] = [
+    ["ID request", e.ray],
+    ["Waktu", time(e.time)],
+    ["Aksi", <ActionBadge key="a" action={e.action} />],
+    ["Alasan", `${e.rule_name || e.rule_id} (${SOURCES[e.source] ?? e.source})`],
+    ["IP", e.ip],
+    ["Negara", e.country && country(e.country)],
+    ["ASN", e.asn > 0 && `AS${e.asn}`],
+    ["Host", e.host],
+    ["Request", `${e.method} ${e.path}`],
+    ["Query", e.query],
+    ["User agent", e.ua || "(kosong)"],
+    ["Skor bot", e.bot_score || ""],
+    ["Skor anomali", e.detail?.score || ""],
+  ]
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Detail event</DialogTitle>
+        </DialogHeader>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+          {rows.map(
+            ([k, v]) =>
+              v && (
+                <div key={k} className="contents">
+                  <dt className="text-muted-foreground">{k}</dt>
+                  <dd className="break-words">{v}</dd>
+                </div>
+              )
+          )}
+        </dl>
+        {e.detail?.matches && <Matches list={e.detail.matches} />}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onAccess("allow")}>
+            Izinkan IP
+          </Button>
+          <Button variant="destructive" onClick={() => onAccess("block")}>
+            Blokir IP
+          </Button>
+          <Button onClick={onClose}>Tutup</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Managed rules that matched, each with a way to switch it off. */
+export function Matches({ list }: { list: Match[] }) {
+  const { policy, quick } = useStore()
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium">Managed rules yang cocok</h3>
+      <ul className="divide-y rounded-lg border">
+        {list.map((m, i) => (
+          <li key={i} className="flex items-start gap-3 p-3 text-sm">
+            <code className="font-mono text-xs leading-5">{m.id}</code>
+            <div className="min-w-0 flex-1">
+              {m.message}
+              {m.data && <Expression>{m.data}</Expression>}
+            </div>
+            {m.id > 0 &&
+              (policy.managed.disabled_rules.includes(m.id) ? (
+                <span className="text-xs text-muted-foreground">Sudah dimatikan</span>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => void quick((p) => p.managed.disabled_rules.push(m.id), `Rule ${m.id} dimatikan.`)}>
+                  Matikan
+                </Button>
+              ))}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

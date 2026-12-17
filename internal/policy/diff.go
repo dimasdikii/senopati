@@ -13,6 +13,8 @@ var sections = map[string]string{
 	"auto_attack": "Mode serangan otomatis", "hotlink": "Anti-hotlink", "headers": "Header keamanan", "pages": "Halaman", "notify": "Notifikasi",
 }
 
+var levelNames = map[string]string{"off": "Mati", "low": "Rendah", "medium": "Sedang", "high": "Tinggi", UnderAttack: "Sedang diserang"}
+
 // Diff describes in a few words what changed, without revealing values.
 func Diff(a, b *Policy) []string {
 	x, y := tree(a), tree(b)
@@ -24,7 +26,7 @@ func Diff(a, b *Policy) []string {
 		old, isList := x[key].([]any)
 		cur, isList2 := y[key].([]any)
 		if key == "security_level" {
-			out = append(out, label+": "+a.SecurityLevel+" → "+b.SecurityLevel)
+			out = append(out, label+": "+levelNames[a.SecurityLevel]+" → "+levelNames[b.SecurityLevel])
 			continue
 		}
 		if !isList && !isList2 {
@@ -61,8 +63,25 @@ func tree(p *Policy) map[string]any {
 		if v == nil {
 			m[k] = []any{}
 		}
+		prune(v)
 	}
 	return m
+}
+
+// prune removes empty lists, which are null or [] depending on where a policy came from.
+func prune(v any) {
+	switch v := v.(type) {
+	case []any:
+		for _, it := range v {
+			prune(it)
+		}
+	case map[string]any:
+		for k, it := range v {
+			if l, ok := it.([]any); it == nil || ok && len(l) == 0 {
+				delete(v, k)
+			}
+		}
+	}
 }
 
 func byName(list []any) map[string]any {

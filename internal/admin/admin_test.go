@@ -123,17 +123,22 @@ func TestHistoryAndToken(t *testing.T) {
 	s := server(t)
 	auth := []string{"Authorization", "Bearer " + token}
 	_, orig, _ := call(t, s, "GET", "/api/policy", "", auth...)
-	if c, b, _ := call(t, s, "PUT", "/api/policy", strings.Replace(orig, `"security_level":"low"`, `"security_level":"high"`, 1), auth...); c != 200 {
+	edited := strings.Replace(orig, `"security_level":"low"`, `"security_level":"high"`, 1)
+	edited = strings.ReplaceAll(edited, `"count_status":null`, `"count_status":[]`) // as the dashboard sends it
+	if c, b, _ := call(t, s, "PUT", "/api/policy", edited, auth...); c != 200 {
 		t.Fatalf("save: %d %s", c, b)
 	}
 	_, b, _ := call(t, s, "GET", "/api/audit", "", auth...)
 	var list []events.Audit
 	json.Unmarshal([]byte(b), &list)
-	if len(list) != 1 || list[0].Summary != "Tingkat keamanan: low → high" || !list[0].Restorable {
+	if len(list) != 2 || list[0].Summary != "Tingkat keamanan: Rendah → Tinggi" || !list[0].Restorable || !list[1].Restorable {
 		t.Fatalf("history: %s", b)
 	}
 	if _, b, _ := call(t, s, "GET", fmt.Sprintf("/api/audit/%d", list[0].ID), "", auth...); !strings.Contains(b, `"security_level":"high"`) {
 		t.Errorf("stored policy: %s", b)
+	}
+	if _, b, _ := call(t, s, "GET", fmt.Sprintf("/api/audit/%d", list[1].ID), "", auth...); !strings.Contains(b, `"security_level":"low"`) {
+		t.Errorf("stored policy before the first change: %s", b)
 	}
 	if c, b, _ := call(t, s, "POST", "/api/trace", `{"method":"GET","url":"http://x.test/?q=<script>alert(1)</script>","ip":"203.0.113.1","headers":{"User-Agent":"Mozilla/5.0 Firefox/140.0","Accept-Language":"id","Accept-Encoding":"gzip","Accept":"text/html"}}`, auth...); c != 200 || !strings.Contains(b, `"action":"block"`) {
 		t.Errorf("trace: %d %s", c, b)
