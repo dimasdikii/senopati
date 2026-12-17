@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>{{.Title}}</title>
+<style nonce="{{.Nonce}}">{{.Style}}</style>
+</head>
+<body>
+<main>
+<img src="{{.Logo}}" alt="{{.Brand}}" width="84" height="84">
+<h1>{{.Title}}</h1>
+<p>{{.Body}}</p>
+{{- if .Script}}
+<div class="bar"><i id="b"></i></div>
+<p id="s" role="status">{{.Wait}}</p>
+<noscript><p>{{.NoScript}}</p></noscript>
+<script nonce="{{.Nonce}}">const C={{.Data}};{{.Script}}</script>
+{{- end}}
+<footer>ID: <code>{{.Ray}}</code><br>{{.Protected}} <b>{{.Brand}}</b></footer>
+</main>
+</body>
+</html>
