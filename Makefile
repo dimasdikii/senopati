@@ -10,5 +10,6 @@ ui:
 test:
 	go vet ./...
 	go test ./...
+	cd web && npm test
 
 .PHONY: build ui test

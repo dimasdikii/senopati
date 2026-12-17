@@ -16,6 +16,7 @@ export interface Rule {
   expression: string
   action: Action
   skip: string[]
+  skip_rules: number[]
 }
 export interface RateLimit {
   id: string
@@ -90,6 +91,7 @@ export interface Info {
   data_dir: string
   retention_days: number
   token_managed: boolean
+  missing_client_ip: boolean
   auto_attack_until: number
 }
 export interface Match {
@@ -189,7 +191,10 @@ export function normalize(p: Policy): Policy {
   for (const k of ["disabled_rules", "disabled_groups", "allowed_methods"] as const) (p.managed[k] as unknown) ??= []
   p.hotlink.extensions ??= []
   p.hotlink.allowed ??= []
-  for (const r of p.rules) r.skip ??= []
+  for (const r of p.rules) {
+    r.skip ??= []
+    r.skip_rules ??= []
+  }
   for (const r of p.rate_limits) r.count_status ??= []
   for (const l of p.lists) l.items ??= []
   return p

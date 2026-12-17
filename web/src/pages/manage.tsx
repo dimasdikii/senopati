@@ -3,6 +3,7 @@ import { CopyIcon, DownloadIcon, PlusIcon, SendIcon, UploadIcon } from "lucide-r
 import { toast } from "sonner"
 
 import { ActionBadge, ChoiceField, Columns, Confirm, FormDialog, Nothing, NumberField, PageHeader, RowActions, SaveButton, Section, SwitchField, TextField } from "@/components/common"
+import { NginxDialog } from "@/components/nginx-dialog"
 import { Matches } from "@/pages/events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -20,6 +21,7 @@ const blankSite: Site = { hosts: [], upstream: "http://127.0.0.1:3000", insecure
 export function SitesPage() {
   const { policy, quick } = useStore()
   const [edit, setEdit] = useState<{ site: Site; index: number }>()
+  const [nginx, setNginx] = useState<Site>()
   return (
     <>
       <PageHeader title="Situs" description="Host yang dilindungi dan aplikasi di belakangnya. Setiap host juga perlu diarahkan ke SENOPATI di nginx.">
@@ -46,11 +48,19 @@ export function SitesPage() {
               {policy.sites.map((s, i) => (
                 <TableRow key={s.hosts[0]}>
                   <TableCell className="font-medium whitespace-normal">{s.hosts.map((h) => (h === "*" ? "* (semua host lain)" : h)).join(", ")}</TableCell>
-                  <TableCell className="font-mono text-xs">{s.upstream}</TableCell>
+                  <TableCell>
+                    <span className="font-mono text-xs">{s.upstream}</span>
+                    <UpstreamCheck site={s} auto />
+                  </TableCell>
                   <TableCell>{s.security_level ? LEVELS[s.security_level] : <span className="text-muted-foreground">Ikut global</span>}</TableCell>
                   <TableCell>{s.managed ? MODES[s.managed] : <span className="text-muted-foreground">Ikut global</span>}</TableCell>
                   <TableCell>
-                    <RowActions name={s.hosts[0]} onEdit={() => setEdit({ site: s, index: i })} onDelete={() => quick((p) => void p.sites.splice(i, 1), "Situs dihapus.")} />
+                    <div className="flex items-center justify-end gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setNginx(s)}>
+                        Config nginx
+                      </Button>
+                      <RowActions name={s.hosts[0]} onEdit={() => setEdit({ site: s, index: i })} onDelete={() => quick((p) => void p.sites.splice(i, 1), "Situs dihapus.")} />
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -58,12 +68,48 @@ export function SitesPage() {
           </Table>
         )}
       </Section>
-      {edit && <SiteForm {...edit} onClose={() => setEdit(undefined)} />}
+      {edit && <SiteForm {...edit} onClose={() => setEdit(undefined)} onSaved={edit.index < 0 ? setNginx : undefined} />}
+      {nginx && <NginxDialog site={nginx} onClose={() => setNginx(undefined)} />}
     </>
   )
 }
 
-function SiteForm({ site, index, onClose }: { site: Site; index: number; onClose: () => void }) {
+/** Tries the connection to an application and reports the outcome in place. */
+function UpstreamCheck({ site, auto }: { site: Site; auto?: boolean }) {
+  const [state, setState] = useState<{ key: string; ok?: boolean; text: string }>()
+  const key = JSON.stringify([site.upstream, site.insecure_skip_verify, site.hosts[0]])
+  const latest = useRef("")
+  const run = async () => {
+    latest.current = key
+    setState({ key, text: "Memeriksa..." })
+    const next = await api<{ status: number; ms: number }>("upstream", "POST", site).then(
+      (r) => ({ key, ok: true, text: r.status < 500 ? `Tersambung, ${r.ms} ms` : `Tersambung, tapi aplikasi membalas error ${r.status}` }),
+      (e: Error) => ({ key, ok: false, text: `Tidak tersambung: ${e.message}.` })
+    )
+    if (latest.current === key) setState(next)
+  }
+  useEffect(() => {
+    if (auto) void run()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per address
+  }, [auto, key])
+  const shown = state?.key === key ? state : undefined
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {!auto && (
+        <Button type="button" variant="outline" size="sm" disabled={!site.upstream || shown?.text === "Memeriksa..."} onClick={() => void run()}>
+          Cek koneksi
+        </Button>
+      )}
+      {shown && (
+        <span role="status" className={`max-w-sm text-xs whitespace-normal ${shown.ok === false ? "text-destructive" : "text-muted-foreground"}`}>
+          {shown.text}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function SiteForm({ site, index, onClose, onSaved }: { site: Site; index: number; onClose: () => void; onSaved?: (s: Site) => void }) {
   const { save } = useStore()
   const [s, setS] = useState(site)
   const [hosts, setHosts] = useState(site.hosts.join(", "))
@@ -77,11 +123,12 @@ function SiteForm({ site, index, onClose }: { site: Site; index: number; onClose
           const next = { ...s, hosts: words(hosts) }
           if (index < 0) p.sites.push(next)
           else p.sites[index] = next
-        })
+        }).then(() => onSaved?.({ ...s, hosts: words(hosts) }))
       }
     >
       <TextField label="Host" required value={hosts} onValue={setHosts} placeholder="example.com, www.example.com" hint="Dipisah koma. Bisa memakai *.example.com, atau * untuk semua host lain." />
       <TextField label="Alamat aplikasi" required value={s.upstream} onValue={(upstream) => set({ upstream })} hint="http://, https://, atau unix:/path/ke.sock. Jangan arahkan ke port nginx yang meneruskan ke SENOPATI, nanti berputar terus." />
+      <UpstreamCheck site={{ ...s, hosts: words(hosts) }} />
       {s.upstream.startsWith("https:") && <SwitchField label="Terima sertifikat apa pun" hint="Untuk aplikasi dengan sertifikat self-signed." checked={s.insecure_skip_verify} onValue={(insecure_skip_verify) => set({ insecure_skip_verify })} />}
       <Columns className="lg:grid-cols-2">
         <ChoiceField label="Tingkat keamanan" options={{ "": "Ikut global", ...LEVELS }} value={s.security_level} onValue={(v) => set({ security_level: v as Level | "" })} />

@@ -107,6 +107,15 @@ func (w *WAF) Begin(id string) *Tx {
 	return &Tx{tx: w.waf.NewTransactionWithID(id), respond: w.respond}
 }
 
+// Exclude switches rules off for this request only. Call it before Request.
+func (t *Tx) Exclude(ids []int) {
+	if tx, ok := t.tx.(interface{ RemoveRuleByID(int) }); ok {
+		for _, id := range ids {
+			tx.RemoveRuleByID(id)
+		}
+	}
+}
+
 // Close frees buffers and temporary files. The request body must not be read afterwards.
 func (t *Tx) Close() { t.tx.ProcessLogging(); t.tx.Close() }
 
