@@ -1,0 +1,36 @@
+# Salin ke /etc/senopati/config.yaml. Perubahan di file ini butuh restart.
+# Aturan keamanan ada di <data_dir>/policy.yaml dan diatur lewat dashboard.
+
+# nginx mengirim request ke sini. Bisa juga unix:/run/senopati/senopati.sock
+listen: 127.0.0.1:8923
+
+# Dashboard. Jangan dibuka ke internet; akses lewat SSH tunnel atau VPN.
+admin_listen: 127.0.0.1:8924
+
+# Database event, policy, dan secret. Jangan taruh di dalam web root.
+data_dir: /var/lib/senopati
+
+# Hanya proxy ini yang dipercaya menyebutkan IP pengunjung.
+trusted_proxies: [127.0.0.0/8, "::1/128"]
+client_ip_header: X-Real-IP
+
+sites:
+  - hosts: [example.com, www.example.com]
+    upstream: http://127.0.0.1:3000
+  # - hosts: ["*.toko.example.com"]
+  #   upstream: unix:/run/toko.sock
+  # - hosts: ["*"]                      # semua host lain
+  #   upstream: http://127.0.0.1:8080
+
+# Opsional, untuk rule negara dan ASN. Format MaxMind (.mmdb).
+# geoip:
+#   country_db: /var/lib/GeoIP/GeoLite2-Country.mmdb
+#   asn_db: /var/lib/GeoIP/GeoLite2-ASN.mmdb
+
+# Opsional, direktif ModSecurity tambahan untuk pengecualian CRS yang spesifik.
+# seclang_files: [/etc/senopati/pengecualian.conf]
+
+events:
+  retention_days: 30
+  max_rows: 1000000
+  log: false # true: tulis juga setiap event ke log, misalnya untuk fail2ban
