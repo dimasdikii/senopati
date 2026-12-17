@@ -9,6 +9,7 @@ const (
 	Name    = "SENOPATI"
 	Slug    = "senopati"
 	Tagline = "Web Application Firewall"
+	URL     = "https://senopati.id"
 
 	// EnvPrefix is prepended to every environment variable the program reads.
 	EnvPrefix = "SENOPATI_"
@@ -22,6 +23,8 @@ const (
 	RayHeader = "X-Senopati-Ray"
 	// MitigatedHeader tells API clients which action answered their request.
 	MitigatedHeader = "X-Senopati-Mitigated"
+	// ProtectedHeader announces the product on every response.
+	ProtectedHeader = "X-Protected-By"
 	// ScoreHeader passes the bot score to the upstream application.
 	ScoreHeader = "X-Senopati-Bot-Score"
 )

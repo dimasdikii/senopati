@@ -45,6 +45,7 @@
 
   const bar = document.getElementById("b"), status = document.getElementById("s");
   const workers = [];
+  const started = Date.now();
   let tried = 0, done = false;
 
   function fail(msg) {
@@ -59,6 +60,7 @@
   async function submit(counter) {
     done = true;
     workers.forEach(w => w.terminate());
+    bar.style.transition = "width " + Math.max(200, C.show - (Date.now() - started)) + "ms linear";
     bar.style.width = "100%";
     try {
       const r = await fetch(C.verify, {
@@ -69,7 +71,7 @@
       if (!r.ok) return fail(C.failed);
       // A reload loop would mean the browser did not keep the cookie.
       if (!navigator.cookieEnabled) return fail(C.cookies);
-      location.reload();
+      setTimeout(() => location.reload(), Math.max(0, C.show - (Date.now() - started)));
     } catch { fail(C.failed); }
   }
 

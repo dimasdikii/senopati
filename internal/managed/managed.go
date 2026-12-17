@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	"github.com/corazawaf/coraza/v3"
@@ -74,6 +76,9 @@ func Build(m policy.Managed, files []string) (*WAF, error) {
 			return nil, err
 		}
 		line("%s", b)
+	}
+	for _, g := range m.DisabledGroups {
+		line("SecRuleRemoveById %d000-%d999", g, g)
 	}
 	for _, id := range m.DisabledRules {
 		line("SecRuleRemoveById %d", id)
@@ -254,3 +259,20 @@ func clip(s string, n int) string {
 	}
 	return strings.ToValidUTF8(s[:n], "") + "…"
 }
+
+var idRE = regexp.MustCompile(`"id:(\d{3})\d{3}`)
+
+// Counts returns the number of rules in each group of the rule set.
+var Counts = sync.OnceValue(func() map[string]int {
+	n := map[string]int{}
+	files, _ := fs.Glob(coreruleset.FS, "@owasp_crs/*.conf")
+	for _, f := range files {
+		b, _ := fs.ReadFile(coreruleset.FS, f)
+		for line := range strings.Lines(string(b)) {
+			if m := idRE.FindStringSubmatch(line); m != nil && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				n[m[1]]++
+			}
+		}
+	}
+	return n
+})

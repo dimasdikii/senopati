@@ -30,24 +30,29 @@ import (
 	"senopati/internal/geo"
 	"senopati/internal/ipset"
 	"senopati/internal/managed"
+	"senopati/internal/notify"
 	"senopati/internal/policy"
 	"senopati/internal/ratelimit"
 )
 
 type Engine struct {
-	cfg     *config.Config
-	issuer  *challenge.Issuer
-	bots    *bots.Detector
-	geo     *geo.DB
-	events  *events.Store
-	limits  *ratelimit.Limiter
-	bans    *bans
-	feeds   *feeds
-	proxies map[*config.Site]*httputil.ReverseProxy
+	cfg    *config.Config
+	issuer *challenge.Issuer
+	bots   *bots.Detector
+	geo    *geo.DB
+	events *events.Store
+	limits *ratelimit.Limiter
+	bans   *bans
+	feeds  *feeds
+	notify *notify.Notifier
 
 	applyMu sync.Mutex
 	state   atomic.Pointer[state]
 	kick    chan struct{}
+
+	seen      atomic.Int64 // requests since start
+	refusals  atomic.Int64 // blocked or challenged since start
+	autoUntil atomic.Int64 // unix time until which a spike keeps the level raised
 
 	warnIP sync.Once
 }
@@ -55,19 +60,19 @@ type Engine struct {
 // state is swapped as a whole, so a request sees one consistent policy.
 type state struct {
 	*policy.Compiled
-	waf *managed.WAF
+	wafs    map[string]*managed.WAF // by mode; "off" is absent
+	proxies map[string]*httputil.ReverseProxy
 }
 
+func proxyKey(s *policy.Site) string { return fmt.Sprintf("%s|%v", s.Upstream, s.InsecureSkipVerify) }
+
 func New(cfg *config.Config, key []byte, db *geo.DB, ev *events.Store, dns bots.Resolver, listDir string) *Engine {
-	e := &Engine{
-		cfg: cfg, issuer: challenge.New(key), bots: bots.New(dns), geo: db, events: ev,
+	return &Engine{
+		notify: notify.New(),
+		cfg:    cfg, issuer: challenge.New(key), bots: bots.New(dns), geo: db, events: ev,
 		limits: ratelimit.New(1_000_000), bans: &bans{m: map[netip.Addr]Ban{}}, feeds: newFeeds(listDir),
-		proxies: map[*config.Site]*httputil.ReverseProxy{}, kick: make(chan struct{}, 1),
+		kick: make(chan struct{}, 1),
 	}
-	for i := range cfg.Sites {
-		e.proxies[&cfg.Sites[i]] = e.proxy(&cfg.Sites[i])
-	}
-	return e
 }
 
 // Apply activates a policy. The rule set is rebuilt only when its own settings
@@ -75,17 +80,51 @@ func New(cfg *config.Config, key []byte, db *geo.DB, ev *events.Store, dns bots.
 func (e *Engine) Apply(c *policy.Compiled) error {
 	e.applyMu.Lock()
 	defer e.applyMu.Unlock()
-	next := &state{Compiled: c}
-	if old := e.state.Load(); old != nil && reflect.DeepEqual(old.Managed, c.Managed) {
-		next.waf = old.waf
-	} else {
-		w, err := managed.Build(c.Managed, e.cfg.SecLangFiles)
+	next := &state{Compiled: c, wafs: map[string]*managed.WAF{}, proxies: map[string]*httputil.ReverseProxy{}}
+	old := e.state.Load()
+	if old == nil {
+		old = &state{Compiled: &policy.Compiled{Policy: &policy.Policy{}}}
+	}
+
+	rules, was := c.Managed, old.Managed
+	rules.Mode, was.Mode = "", ""
+	same := reflect.DeepEqual(rules, was)
+	modes := map[string]bool{c.Managed.Mode: true}
+	for i := range c.Sites {
+		s := &c.Sites[i]
+		if s.Managed != "" {
+			modes[s.Managed] = true
+		}
+		k := proxyKey(s)
+		if p := old.proxies[k]; p != nil {
+			next.proxies[k] = p // keeps its open connections
+			continue
+		}
+		t, err := s.Target()
 		if err != nil {
 			return err
 		}
-		next.waf = w
+		next.proxies[k] = e.proxy(s, t)
+	}
+	delete(modes, "off")
+	for mode := range modes {
+		if w := old.wafs[mode]; w != nil && same {
+			next.wafs[mode] = w
+			continue
+		}
+		rules.Mode = mode
+		w, err := managed.Build(rules, e.cfg.SecLangFiles)
+		if err != nil {
+			return err
+		}
+		next.wafs[mode] = w
 	}
 	e.state.Store(next)
+	for k, p := range old.proxies {
+		if next.proxies[k] == nil {
+			p.Transport.(*http.Transport).CloseIdleConnections()
+		}
+	}
 	select {
 	case e.kick <- struct{}{}:
 	default:
@@ -108,6 +147,7 @@ func (e *Engine) Run(ctx context.Context) {
 			e.feeds.refresh(ctx, e.state.Load().Lists)
 		}
 	}()
+	go e.watchTraffic(ctx, 10*time.Second)
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -126,12 +166,12 @@ func (e *Engine) Bans() []Ban         { return e.bans.list() }
 func (e *Engine) Unban(ip netip.Addr) { e.bans.remove(ipset.ClientKey(ip)) }
 func (e *Engine) Lists() []ListStatus { return e.feeds.status(e.state.Load().Compiled) }
 func (e *Engine) Tracked() int        { return e.limits.Len() }
-func (e *Engine) ManagedActive() bool { return e.state.Load().waf != nil }
 
 // request is the state of one request on its way through the pipeline.
 type request struct {
 	*expr.Context
 	st     *state
+	site   *policy.Site
 	ray    string
 	key    netip.Addr // the address limits and bans apply to
 	client challenge.Client
@@ -140,7 +180,9 @@ type request struct {
 	tx     *managed.Tx
 	onResp []func(status int)
 
-	refused bool // the response was withheld
+	refused   bool // the response was withheld
+	inspected bool // the bot fields are filled in
+	trace     *Trace
 }
 
 type ctxKey struct{}
@@ -160,6 +202,8 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rand.Read(id[:])
 	ray := hex.EncodeToString(id[:])
 	w.Header().Set(brand.RayHeader, ray)
+	w.Header().Set(brand.ProtectedHeader, brand.Name+" ("+brand.URL+")")
+	e.seen.Add(1)
 
 	if r.URL.Path == brand.PathPrefix+"logo.png" {
 		w.Header().Set("Content-Type", "image/png")
@@ -174,14 +218,76 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host := hostname(r.Host)
-	site := e.cfg.Site(host)
+	st := e.state.Load()
+	site := st.Site(host)
 	if site == nil {
 		e.page(w, r, page{Status: http.StatusNotFound, Kind: "nosite", Ray: ray})
 		return
 	}
+	rq := e.newRequest(st, site, r, ip, tls, host, ray)
+	defer rq.close()
+	if v := e.evaluate(rq); v != nil {
+		e.refuse(w, rq, v)
+		return
+	}
+	if r.URL.Path == brand.PathPrefix+"verify" {
+		e.verify(w, rq)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, brand.PathPrefix) {
+		e.page(w, r, page{Status: http.StatusNotFound, Kind: "nosite", Ray: ray})
+		return
+	}
+	if e.needsWelcome(rq) {
+		e.events.Count(site.Name(), events.Welcomed)
+		e.challengePage(w, rq)
+		return
+	}
+	st.proxies[proxyKey(site)].ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, rq)))
+	if !rq.refused {
+		e.events.Count(site.Name(), events.Allowed)
+	}
+}
 
-	st := e.state.Load()
-	rq := &request{st: st, ray: ray, key: ipset.ClientKey(ip), skip: map[string]bool{},
+func (rq *request) close() {
+	if rq.tx != nil {
+		rq.tx.Close()
+	}
+}
+
+// needsWelcome tells whether to show the "Protected by" page first. This
+// applies to every browser that opens a page without a valid pass, whatever
+// the policy says; there is deliberately no setting for it. Search engines,
+// API clients and requests a page makes for its parts are not affected.
+func (e *Engine) needsWelcome(rq *request) bool {
+	r := rq.Req
+	if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "" || exempt(rq.NormalizedPath()) {
+		return false
+	}
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" {
+		if dest != "document" {
+			return false
+		}
+	} else if !strings.HasPrefix(r.UserAgent(), "Mozilla/") || !strings.Contains(r.Header.Get("Accept"), "text/html") ||
+		r.Header.Get("X-Requested-With") != "" || r.Header.Get("HX-Request") != "" {
+		return false
+	}
+	e.inspect(rq)
+	return rq.BotCategory == bots.Human && !rq.hasPass(e.issuer)
+}
+
+// inspect fills in the bot fields once.
+func (e *Engine) inspect(rq *request) {
+	if rq.inspected {
+		return
+	}
+	rq.inspected = true
+	b := e.bots.Inspect(rq.Req, rq.IP, rq.TLS)
+	rq.BotScore, rq.VerifiedBot, rq.BotCategory, rq.AIBot = b.Score, b.Verified, b.Category, b.Category == bots.AI
+}
+
+func (e *Engine) newRequest(st *state, site *policy.Site, r *http.Request, ip netip.Addr, tls bool, host, ray string) *request {
+	rq := &request{st: st, site: site, ray: ray, key: ipset.ClientKey(ip), skip: map[string]bool{},
 		Context: &expr.Context{IP: ip, TLS: tls, Host: host, Req: r}}
 	rq.InList = func(name string, a netip.Addr) bool {
 		if st.Static[name].Contains(a) {
@@ -199,28 +305,40 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rq.client.IP = rq.key.String()
 	}
 	rq.Country, rq.ASN = e.geo.Lookup(ip)
+	return rq
+}
 
-	defer func() {
-		if rq.tx != nil {
-			rq.tx.Close()
+// level is the security level in force for a site. A spike overrides it unless
+// the site opted out of challenges altogether.
+func (e *Engine) level(st *state, s *policy.Site) string {
+	l := st.SecurityLevel
+	if s.SecurityLevel != "" {
+		l = s.SecurityLevel
+	}
+	if s.SecurityLevel != "off" && time.Now().Unix() < e.autoUntil.Load() {
+		return policy.UnderAttack
+	}
+	return l
+}
+
+// waf returns the managed rules for the site, or nil if they are off.
+func (rq *request) waf() *managed.WAF {
+	mode := rq.st.Managed.Mode
+	if rq.site.Managed != "" {
+		mode = rq.site.Managed
+	}
+	return rq.st.wafs[mode]
+}
+
+// accessRule finds the most specific access entry for the client.
+func (rq *request) accessRule() (policy.Access, bool) {
+	a, ok := rq.st.AccessIP.Lookup(rq.IP)
+	if !ok {
+		if a, ok = rq.st.AccessASN[rq.ASN]; !ok {
+			a, ok = rq.st.AccessCountry[rq.Country]
 		}
-	}()
-	if v := e.evaluate(w, rq); v != nil {
-		e.refuse(w, rq, v)
-		return
 	}
-	if r.URL.Path == brand.PathPrefix+"verify" {
-		e.verify(w, rq)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, brand.PathPrefix) {
-		e.page(w, r, page{Status: http.StatusNotFound, Kind: "nosite", Ray: ray})
-		return
-	}
-	e.proxies[site].ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, rq)))
-	if !rq.refused {
-		e.events.Count(events.Allowed)
-	}
+	return a, ok
 }
 
 // origin determines who the visitor is. Only trusted proxies may tell.
@@ -267,16 +385,12 @@ func hostname(h string) string {
 }
 
 // evaluate runs the phases in order and returns the first terminal decision.
-func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
+func (e *Engine) evaluate(rq *request) *verdict {
 	st, r := rq.st, rq.Req
 
-	a, listed := st.AccessIP.Lookup(rq.IP)
-	if !listed {
-		if a, listed = st.AccessASN[rq.ASN]; !listed {
-			a, listed = st.AccessCountry[rq.Country]
-		}
-	}
+	a, listed := rq.accessRule()
 	if listed && a.Action == policy.Allow {
+		rq.step("access", a.Value, a.Note, policy.Allow)
 		return nil
 	}
 	if b, ok := e.bans.active(rq.key); ok {
@@ -291,9 +405,7 @@ func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
 		return nil
 	}
 
-	bot := e.bots.Inspect(r, rq.IP, rq.TLS)
-	rq.BotScore, rq.VerifiedBot, rq.BotCategory, rq.AIBot = bot.Score, bot.Verified, bot.Category, bot.Category == bots.AI
-
+	e.inspect(rq)
 	for i := range st.Rules {
 		rule := &st.Rules[i]
 		if !rule.Enabled || !rule.Program.Eval(rq.Context) {
@@ -301,8 +413,10 @@ func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
 		}
 		switch rule.Action {
 		case policy.Allow:
+			rq.step("rule", rule.ID, rule.Name, policy.Allow)
 			return nil
 		case policy.Skip:
+			rq.step("rule", rule.ID, rule.Name, policy.Skip)
 			for _, p := range rule.Skip {
 				rq.skip[p] = true
 			}
@@ -311,6 +425,9 @@ func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
 		if v := e.act(rq, &verdict{action: rule.Action, source: "rule", id: rule.ID, name: rule.Name}); v != nil {
 			return v
 		}
+	}
+	if v := hotlink(rq); v != nil {
+		return e.act(rq, v)
 	}
 	if !rq.skip[policy.PhaseRateLimit] {
 		if v := e.rateLimits(rq); v != nil {
@@ -322,7 +439,7 @@ func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
 			return v
 		}
 	}
-	if st.waf != nil && !rq.skip[policy.PhaseManaged] {
+	if rq.waf() != nil && !rq.skip[policy.PhaseManaged] {
 		return e.managed(rq)
 	}
 	return nil
@@ -330,6 +447,7 @@ func (e *Engine) evaluate(w http.ResponseWriter, rq *request) *verdict {
 
 // act turns a matched rule into a verdict, or nil if evaluation continues.
 func (e *Engine) act(rq *request, v *verdict) *verdict {
+	rq.step(v.source, v.id, v.name, v.action)
 	switch v.action {
 	case policy.Block:
 		return v
@@ -374,7 +492,10 @@ func (e *Engine) rateLimits(rq *request) *verdict {
 		rule := ratelimit.Rule{Limit: rl.Requests, Period: time.Duration(rl.Period) * time.Second, Duration: time.Duration(rl.Duration) * time.Second}
 		key := k.String()
 		onStatus := len(rl.CountStatus) > 0
-		over, retry := e.limits.Hit(key, rule, !onStatus)
+		over, retry := e.limits.Hit(key, rule, !onStatus && rq.trace == nil)
+		if rq.trace != nil && !over {
+			rq.step("rate_limit", rl.ID, rl.Name+" (cocok, belum melewati batas)", "")
+		}
 		if onStatus {
 			rq.onResp = append(rq.onResp, func(status int) {
 				for _, s := range rl.CountStatus {
@@ -428,7 +549,7 @@ func exempt(path string) bool {
 }
 
 func (e *Engine) botRules(rq *request) *verdict {
-	b, st := rq.st.Bots, rq.st
+	b, level := rq.st.Bots, e.level(rq.st, rq.site)
 	special := func(a policy.Action, name string) *verdict {
 		return e.act(rq, &verdict{action: a, source: "bots", id: rq.BotCategory, name: name})
 	}
@@ -446,18 +567,18 @@ func (e *Engine) botRules(rq *request) *verdict {
 			return v
 		}
 	}
-	if rq.BotScore < st.Threshold() {
+	if rq.BotScore < policy.Threshold(level) {
 		name := "Skor bot " + strconv.FormatInt(rq.BotScore, 10)
-		if st.UnderAttack() {
+		if level == policy.UnderAttack {
 			name = "Mode sedang diserang"
 		}
-		return e.act(rq, &verdict{action: policy.Challenge, source: "level", id: st.SecurityLevel, name: name})
+		return e.act(rq, &verdict{action: policy.Challenge, source: "level", id: level, name: name})
 	}
 	return nil
 }
 
 func (e *Engine) managed(rq *request) *verdict {
-	rq.tx = rq.st.waf.Begin(rq.ray)
+	rq.tx = rq.waf().Begin(rq.ray)
 	res, err := rq.tx.Request(rq.Req, rq.IP, rq.Host)
 	if err != nil {
 		if !errors.Is(err, managed.ErrBody) {
@@ -476,7 +597,7 @@ func (e *Engine) finding(rq *request, res *managed.Result) *verdict {
 	top := res.Matches[0]
 	v := &verdict{action: policy.Block, source: "managed", id: strconv.Itoa(top.ID), name: top.Message, status: res.Status,
 		detail: map[string]any{"score": res.Score, "matches": res.Matches}}
-	if !rq.st.waf.Blocks() {
+	if !rq.waf().Blocks() {
 		v.action = policy.Log
 	}
 	return e.act(rq, v)
@@ -485,13 +606,14 @@ func (e *Engine) finding(rq *request, res *managed.Result) *verdict {
 // refuse answers a request that is not forwarded.
 func (e *Engine) refuse(w http.ResponseWriter, rq *request, v *verdict) {
 	rq.refused = true
+	e.refusals.Add(1)
 	if v.action == policy.Challenge {
-		e.events.Count(events.Challenged)
+		e.events.Count(rq.site.Name(), events.Challenged)
 		e.record(rq, v)
 		e.challengePage(w, rq)
 		return
 	}
-	e.events.Count(events.Blocked)
+	e.events.Count(rq.site.Name(), events.Blocked)
 	if v.source != "ban" { // a ban is recorded once, when it starts
 		e.record(rq, v)
 		if ab := rq.st.AutoBan; ab.Enabled {
@@ -502,10 +624,13 @@ func (e *Engine) refuse(w http.ResponseWriter, rq *request, v *verdict) {
 				reason := fmt.Sprintf("%d blokir dalam %d detik", ab.Blocks, ab.Period)
 				e.bans.add(rq.key, d, reason)
 				e.record(rq, &verdict{action: policy.Block, source: "ban", id: "auto-ban", name: reason})
+				if rq.st.Notify.Bans {
+					e.notify.Alert(rq.st.Notify, "ban", fmt.Sprintf("IP %s di-ban selama %s setelah %s di %s.", rq.key, d, reason, rq.site.Name()))
+				}
 			}
 		}
 	}
-	p := page{Status: http.StatusForbidden, Kind: "blocked", Ray: rq.ray}
+	p := page{Status: http.StatusForbidden, Kind: "blocked", Ray: rq.ray, custom: &rq.st.Pages}
 	if v.status != 0 {
 		p.Status = v.status
 	}
@@ -519,9 +644,12 @@ func (e *Engine) refuse(w http.ResponseWriter, rq *request, v *verdict) {
 }
 
 func (e *Engine) record(rq *request, v *verdict) {
+	if rq.trace != nil {
+		return
+	}
 	ev := events.Event{
 		Time: time.Now().UnixMilli(), Ray: rq.ray, Action: string(v.action), Source: v.source, RuleID: v.id, RuleName: v.name,
-		IP: rq.IP.String(), Country: rq.Country, ASN: rq.ASN, Method: rq.Req.Method, Host: rq.Host,
+		IP: rq.IP.String(), Country: rq.Country, ASN: rq.ASN, Method: rq.Req.Method, Host: rq.Host, Site: rq.site.Name(),
 		Path: rq.Req.URL.EscapedPath(), Query: rq.Req.URL.RawQuery, UA: rq.Req.UserAgent(), BotScore: rq.BotScore,
 	}
 	if v.detail != nil {

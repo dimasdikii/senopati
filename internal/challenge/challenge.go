@@ -131,7 +131,12 @@ func (i *Issuer) Solve(tok, counter string, c Client, ttl time.Duration) (string
 		}
 	}
 	i.used[t.Nonce] = t.Expiry
-	return i.sign("pass", token{Expiry: i.now().Add(ttl).Unix(), Client: c.hash()}), nil
+	return i.Pass(c, ttl), nil
+}
+
+// Pass issues a pass without a challenge.
+func (i *Issuer) Pass(c Client, ttl time.Duration) string {
+	return i.sign("pass", token{Expiry: i.now().Add(ttl).Unix(), Client: c.hash()})
 }
 
 // Valid reports whether pass was issued to c and has not expired.

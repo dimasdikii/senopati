@@ -8,15 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"senopati/internal/brand"
 	"senopati/internal/ipset"
+	"senopati/internal/policy"
 )
 
 type Config struct {
@@ -30,7 +29,8 @@ type Config struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	ClientIPHeader string   `yaml:"client_ip_header"`
 
-	Sites []Site `yaml:"sites"`
+	// Sites is copied into a new policy; from then on the policy is in charge.
+	Sites []policy.Site `yaml:"sites"`
 
 	GeoIP struct {
 		Country string `yaml:"country_db"`
@@ -47,16 +47,6 @@ type Config struct {
 	} `yaml:"events"`
 
 	trusted ipset.Map[struct{}]
-}
-
-type Site struct {
-	Hosts    []string `yaml:"hosts"`
-	Upstream string   `yaml:"upstream"`
-	// InsecureSkipVerify accepts any certificate from an https upstream.
-	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
-
-	URL    *url.URL `yaml:"-"`
-	Socket string   `yaml:"-"`
 }
 
 func Default() *Config {
@@ -106,74 +96,7 @@ func (c *Config) prepare() error {
 		}
 		c.trusted.Add(p, struct{}{})
 	}
-	if len(c.Sites) == 0 {
-		return errors.New("sites: minimal satu situs harus diisi")
-	}
-	seen := map[string]bool{}
-	for i := range c.Sites {
-		s := &c.Sites[i]
-		if len(s.Hosts) == 0 {
-			return fmt.Errorf("sites[%d]: hosts kosong", i)
-		}
-		for j, h := range s.Hosts {
-			h = strings.ToLower(strings.TrimSpace(h))
-			if h == "" || strings.ContainsAny(h, "/ ") || strings.Contains(strings.TrimPrefix(h, "*"), "*") ||
-				(strings.HasPrefix(h, "*") && h != "*" && !strings.HasPrefix(h, "*.")) {
-				return fmt.Errorf("sites[%d]: host %q tidak valid (contoh: example.com, *.example.com, *)", i, h)
-			}
-			if seen[h] {
-				return fmt.Errorf("sites[%d]: host %q dipakai dua kali", i, h)
-			}
-			seen[h] = true
-			s.Hosts[j] = h
-		}
-		if sock, ok := strings.CutPrefix(s.Upstream, "unix:"); ok {
-			s.Socket = sock
-			s.URL = &url.URL{Scheme: "http", Host: "localhost"}
-			continue
-		}
-		u, err := url.Parse(s.Upstream)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("sites[%d]: upstream %q tidak valid (contoh: http://127.0.0.1:3000)", i, s.Upstream)
-		}
-		s.URL = u
-	}
-	return nil
+	return (&policy.Policy{Sites: c.Sites}).CheckSites()
 }
 
 func (c *Config) Trusted(a netip.Addr) bool { return c.trusted.Contains(a) }
-
-// Site finds the site for a host: exact name first, then the most specific
-// wildcard, then "*".
-func (c *Config) Site(host string) *Site {
-	var best *Site
-	bestLen := -1
-	for i := range c.Sites {
-		for _, h := range c.Sites[i].Hosts {
-			switch {
-			case h == host:
-				return &c.Sites[i]
-			case h == "*":
-				if bestLen < 0 {
-					best, bestLen = &c.Sites[i], 0
-				}
-			case strings.HasPrefix(h, "*.") && strings.HasSuffix(host, h[1:]) && len(h) > bestLen:
-				best, bestLen = &c.Sites[i], len(h)
-			}
-		}
-	}
-	return best
-}
-
-// SiteNames lists the configured sites for display, without upstream credentials.
-func (c *Config) SiteNames() []map[string]any {
-	var out []map[string]any
-	for _, s := range c.Sites {
-		up := s.Upstream
-		if s.Socket == "" {
-			up = s.URL.Redacted()
-		}
-		out = append(out, map[string]any{"hosts": s.Hosts, "upstream": up})
-	}
-	return out
-}

@@ -14,3 +14,5 @@
 admin-token
 .env
 .claude/settings.local.json
+
+/web/node_modules/
