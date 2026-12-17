@@ -18,7 +18,7 @@ Satu binary, tanpa Redis atau database terpisah.
 |---|---|
 | Halaman pembuka | Setiap browser melihat "Protected by SENOPATI" dulu sebelum masuk ke situs. Tidak bisa dimatikan |
 | Managed rules | OWASP Core Rule Set 4: SQL injection, XSS, LFI, RCE, Log4Shell, scanner. Mode blokir, catat saja, atau mati, dan tiap kelompok rule bisa dimatikan sendiri |
-| Rule kustom | Bahasa ekspresi yang mengikuti Cloudflare, dengan aksi blokir, challenge, catat, lewati, izinkan |
+| Rule kustom | Dibuat lewat form, atau ditulis dengan bahasa ekspresi yang mengikuti Cloudflare. Aksinya blokir, challenge, catat, lewati, izinkan |
 | Rate limit | Sliding window per IP, host, path, header, cookie, negara, ASN. Bisa menghitung respons tertentu saja (misalnya login gagal) |
 | Bot | Skor 1 sampai 99, verifikasi Googlebot dan lainnya lewat reverse DNS, kontrol crawler AI |
 | Challenge | Proof of work di browser, seperti Anubis. Izin terikat ke IP, browser, dan host |
@@ -28,6 +28,7 @@ Satu binary, tanpa Redis atau database terpisah.
 | Banyak situs | Ditambah dan diubah dari dashboard, dengan tingkat keamanan dan mode managed rules sendiri-sendiri |
 | Header dan hotlink | HSTS, nosniff, anti-iframe, Referrer-Policy, sembunyikan identitas server, tolak media yang disematkan situs lain |
 | Notifikasi | Telegram, Discord, Slack, atau webhook saat ada serangan atau ban |
+| Panduan di dashboard | Daftar langkah awal, cek koneksi ke aplikasi, config nginx siap salin, dan penjelasan tiap event |
 | Uji request | Lihat rule mana yang akan menahan sebuah request tanpa mengirimnya |
 | Riwayat | Setiap perubahan tercatat dan bisa dikembalikan |
 | Pemeriksaan respons | Mencegah pesan error database dan kode sumber bocor (opsional) |
@@ -92,7 +93,7 @@ Yang perlu diketahui:
 
 1. Set **Managed rules** ke **Catat saja**.
 2. Buka halaman **Event** dan cari request sah yang ikut tercatat.
-3. Matikan rule penyebabnya dari detail event, atau buat rule kustom dengan aksi **Lewati** untuk path itu.
+3. Buka event-nya, klik **Ini salah blokir**, lalu simpan. Hanya rule penyebabnya yang dilewati, dan hanya di halaman itu.
 4. Pindahkan ke **Blokir**.
 
 Yang sering perlu pengecualian:
@@ -102,6 +103,8 @@ Yang sering perlu pengecualian:
 - **Webhook dan API untuk server lain**, kalau tingkat keamanan Sedang ke atas, karena mereka tidak bisa menjalankan JavaScript.
 
 ## Rule kustom
+
+Sebagian besar rule cukup dibuat lewat form di dashboard. Untuk syarat yang lebih rumit, klik **Tulis sebagai ekspresi**:
 
 ```
 http.request.uri.path contains "/admin" and not ip.src in {203.0.113.0/24}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { ChartColumnIcon, TableIcon } from "lucide-react"
 
+import { Setup } from "@/components/setup"
 import { Choice, Nothing, PageHeader, Section } from "@/components/common"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Card, CardContent } from "@/components/ui/card"
@@ -66,6 +67,8 @@ export function OverviewPage() {
           ))}
         </ToggleGroup>
       </PageHeader>
+
+      <Setup />
 
       <Card className="py-0">
         <CardContent className="grid grid-cols-2 gap-px bg-border p-0 md:grid-cols-3 xl:grid-cols-6">
@@ -135,7 +138,7 @@ export function OverviewPage() {
       </Section>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <TopList title="Alasan teratas" list={data?.top.rules} label={(t) => t.label || t.value} query={(t) => t.value} />
+        <TopList title="Alasan teratas" list={data?.top.rules} label={(t) => info.groups[t.value.slice(0, 3)] && /^\d{6}$/.test(t.value) ? `${info.groups[t.value.slice(0, 3)]} (${t.value})` : t.label || t.value} query={(t) => t.value} />
         <TopList title="IP teratas" list={data?.top.ips} label={(t) => t.value + (t.label ? ` (${t.label})` : "")} />
         <TopList title="Path teratas" list={data?.top.paths} />
         {info.geo_country ? <TopList title="Negara teratas" list={data?.top.countries} label={(t) => country(t.value)} /> : <TopList title="User agent teratas" list={data?.top.agents} label={(t) => t.value || "(kosong)"} />}

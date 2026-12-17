@@ -117,6 +117,20 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) checkUpstream(w http.ResponseWriter, r *http.Request) {
+	var site policy.Site
+	if err := json.NewDecoder(r.Body).Decode(&site); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := s.engine.CheckUpstream(r.Context(), &site)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	reply(w, 200, res)
+}
+
 // rotateToken replaces the dashboard token and ends every session.
 func (s *Server) rotateToken(w http.ResponseWriter, r *http.Request) {
 	if s.tokenFile == "" {

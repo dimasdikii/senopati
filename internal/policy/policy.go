@@ -155,6 +155,8 @@ type Rule struct {
 	Expression string   `yaml:"expression" json:"expression"`
 	Action     Action   `yaml:"action" json:"action"`
 	Skip       []string `yaml:"skip,omitempty" json:"skip"`
+	// SkipRules are managed rules a skip rule switches off for the requests it matches.
+	SkipRules []int `yaml:"skip_rules,omitempty" json:"skip_rules"`
 
 	Program *expr.Program `yaml:"-" json:"-"`
 }
@@ -363,9 +365,15 @@ func (p *Policy) Compile() (*Compiled, error) {
 			return nil, fmt.Errorf("rule %q: aksi %q tidak dikenal", r.Name, r.Action)
 		}
 		if r.Action != Skip {
-			r.Skip = nil
-		} else if len(r.Skip) == 0 {
-			return nil, fmt.Errorf("rule %q: pilih minimal satu fase yang dilewati", r.Name)
+			r.Skip, r.SkipRules = nil, nil
+		} else if len(r.Skip)+len(r.SkipRules) == 0 {
+			return nil, fmt.Errorf("rule %q: pilih minimal satu pemeriksaan yang dilewati", r.Name)
+		}
+		for _, id := range r.SkipRules {
+			// The rules that add up the score are not checks, and without them nothing is blocked.
+			if Groups[id/1000] == "" {
+				return nil, fmt.Errorf("rule %q: %d bukan ID managed rule", r.Name, id)
+			}
 		}
 		for _, s := range r.Skip {
 			if !oneOf(s, PhaseRateLimit, PhaseBots, PhaseManaged) {

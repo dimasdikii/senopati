@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import type { Action } from "@/lib/api"
-import { ACTIONS } from "@/lib/format"
+import { ACTIONS, UNITS, unitOf } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 export function PageHeader({ title, description, children }: { title: string; description?: ReactNode; children?: ReactNode }) {
@@ -122,6 +122,33 @@ export function NumberField({ label, hint, value, onValue, min, max }: FieldProp
           if (e.target.value !== "") onValue(Number(e.target.value))
         }}
       />
+      {hint && <FieldDescription>{hint}</FieldDescription>}
+    </Field>
+  )
+}
+
+/** Edits a duration in its natural unit. base is the number of seconds the stored value counts in. */
+export function DurationField({ label, hint, value, onValue, min = 1, max, base = 1 }: FieldProps & { value: number; onValue: (v: number) => void; min?: number; max: number; base?: 1 | 60 }) {
+  const id = useId()
+  const [unit, setUnit] = useState(Math.max(unitOf(value * base), base))
+  const [text, setText] = useState(String((value * base) / unit))
+  const seconds = Number(text) * unit
+  // Follow a value that changed elsewhere, such as after a rollback.
+  const stale = text !== "" && seconds !== value * base
+  const u = stale ? Math.max(unitOf(value * base), base) : unit
+  const change = (t: string, next: number) => {
+    setText(t)
+    setUnit(next)
+    if (t !== "") onValue((Number(t) * next) / base)
+  }
+  const shown = stale ? String((value * base) / u) : text
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex gap-2">
+        <Input id={id} type="number" required min={Math.ceil((min * base) / u)} max={Math.floor((max * base) / u)} value={shown} onChange={(e) => change(e.target.value, u)} />
+        <Choice aria-label={`Satuan ${label}`} options={Object.fromEntries(Object.entries(UNITS).filter(([k]) => Number(k) >= base))} value={String(u)} onValue={(v) => change(shown, Number(v))} />
+      </div>
       {hint && <FieldDescription>{hint}</FieldDescription>}
     </Field>
   )

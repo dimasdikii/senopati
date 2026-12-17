@@ -12,7 +12,7 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <TooltipProvider>
         <App />
-        <Toaster position="bottom-center" />
+        <Toaster position="bottom-right" />
       </TooltipProvider>
     </ThemeProvider>
   </StrictMode>

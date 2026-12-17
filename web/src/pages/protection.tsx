@@ -1,6 +1,6 @@
 import { useState } from "react"
 
-import { ChoiceField, Columns, NumberField, PageHeader, SaveButton, Section, SwitchField, TextField } from "@/components/common"
+import { ChoiceField, Columns, DurationField, NumberField, PageHeader, SaveButton, Section, SwitchField, TextField } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { FieldGroup, FieldSeparator } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
@@ -143,7 +143,7 @@ export function BotsPage() {
           <SwitchField label="Aktifkan otomatis" checked={a.enabled} onValue={(enabled) => setA({ enabled })} />
           <Columns>
             <NumberField label="Ambang (request per menit)" min={10} max={100000000} value={a.requests_per_minute} onValue={(requests_per_minute) => setA({ requests_per_minute })} hint="Gabungan semua situs. Isi beberapa kali lipat dari trafik tersibuk Anda." />
-            <NumberField label="Lama aktif (menit)" min={1} max={1440} value={a.minutes} onValue={(minutes) => setA({ minutes })} />
+            <DurationField label="Lama aktif" base={60} max={1440} value={a.minutes} onValue={(minutes) => setA({ minutes })} />
           </Columns>
         </FieldGroup>
       </Section>
@@ -152,7 +152,7 @@ export function BotsPage() {
           <Columns>
             <NumberField label="Kesulitan normal" min={8} max={24} value={c.difficulty} onValue={(difficulty) => setC({ difficulty })} />
             <NumberField label="Kesulitan saat diserang" min={8} max={24} value={c.under_attack_difficulty} onValue={(under_attack_difficulty) => setC({ under_attack_difficulty })} />
-            <NumberField label="Tampil lagi setelah (menit)" min={1} max={43200} value={c.pass_minutes} onValue={(pass_minutes) => setC({ pass_minutes })} hint="1440 menit = sekali sehari per browser." />
+            <DurationField label="Tampil lagi setelah" base={60} max={43200} value={c.pass_minutes} onValue={(pass_minutes) => setC({ pass_minutes })} hint="Dihitung per browser." />
           </Columns>
           <SwitchField label="Ikat izin ke alamat IP" hint="Izin yang dicuri tidak bisa dipakai dari IP lain. Pengunjung yang berganti jaringan akan diperiksa lagi." checked={c.bind_ip} onValue={(bind_ip) => setC({ bind_ip })} />
         </FieldGroup>

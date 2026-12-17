@@ -21,7 +21,7 @@ type refusal struct{ v *verdict }
 
 func (*refusal) Error() string { return "response ditolak" }
 
-func (e *Engine) proxy(site *policy.Site, target policy.Target) *httputil.ReverseProxy {
+func upstreamTransport(site *policy.Site, target policy.Target) *http.Transport {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	t := &http.Transport{
 		DialContext: dialer.DialContext, MaxIdleConns: 512, MaxIdleConnsPerHost: 128,
@@ -30,12 +30,19 @@ func (e *Engine) proxy(site *policy.Site, target policy.Target) *httputil.Revers
 		DisableCompression:    true, // pass encodings through untouched
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: site.InsecureSkipVerify},
 	}
-	upstream := target.URL.Redacted()
 	if target.Socket != "" {
-		upstream = "unix:" + target.Socket
 		t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", target.Socket)
 		}
+	}
+	return t
+}
+
+func (e *Engine) proxy(site *policy.Site, target policy.Target) *httputil.ReverseProxy {
+	t := upstreamTransport(site, target)
+	upstream := target.URL.Redacted()
+	if target.Socket != "" {
+		upstream = "unix:" + target.Socket
 	}
 	return &httputil.ReverseProxy{
 		Transport: t,

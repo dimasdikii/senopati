@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { ActionBadge, ChoiceField, Columns, FormDialog, Nothing, NumberField, PageHeader, RowActions, SaveButton, Section, SwitchField, TextField } from "@/components/common"
+import { ActionBadge, ChoiceField, Columns, DurationField, FormDialog, Nothing, NumberField, PageHeader, RowActions, SaveButton, Section, SwitchField, TextField } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -188,8 +188,8 @@ function Bans() {
           <SwitchField label="Ban IP yang berulang kali diblokir" hint="IP yang di-ban ditolak langsung tanpa pemeriksaan lain." checked={b.enabled} onValue={(enabled) => set({ enabled })} />
           <Columns>
             <NumberField label="Jumlah blokir" min={1} max={100000} value={b.blocks} onValue={(blocks) => set({ blocks })} />
-            <NumberField label="Dalam (detik)" min={1} max={86400} value={b.period} onValue={(period) => set({ period })} />
-            <NumberField label="Lama ban (detik)" min={1} max={2592000} value={b.duration} onValue={(duration) => set({ duration })} />
+            <DurationField label="Dalam waktu" max={86400} value={b.period} onValue={(period) => set({ period })} />
+            <DurationField label="Lama ban" max={2592000} value={b.duration} onValue={(duration) => set({ duration })} />
           </Columns>
         </FieldGroup>
       </Section>

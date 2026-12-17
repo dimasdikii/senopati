@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/policy", s.auth(s.putPolicy))
 	m.HandleFunc("POST /api/expression", s.auth(s.checkExpression))
 	m.HandleFunc("POST /api/trace", s.auth(s.trace))
+	m.HandleFunc("POST /api/upstream", s.auth(s.checkUpstream))
 	m.HandleFunc("GET /api/events.csv", s.auth(s.exportEvents))
 	m.HandleFunc("GET /api/audit", s.auth(s.listAudit))
 	m.HandleFunc("GET /api/audit/{id}", s.auth(s.auditPolicy))
@@ -200,7 +201,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		"geo_country": s.geo.HasCountry(), "geo_asn": s.geo.HasASN(),
 		"lists": s.engine.Lists(), "fields": fields, "groups": policy.Groups, "rule_counts": managed.Counts(),
 		"listen": s.cfg.Listen, "data_dir": s.cfg.DataDir, "retention_days": s.cfg.Events.RetentionDays,
-		"token_managed": s.tokenFile != "", "auto_attack_until": s.engine.AutoAttackUntil(),
+		"token_managed": s.tokenFile != "", "missing_client_ip": s.engine.MissingClientIP(), "auto_attack_until": s.engine.AutoAttackUntil(),
 	})
 }
 

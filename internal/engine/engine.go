@@ -50,9 +50,11 @@ type Engine struct {
 	state   atomic.Pointer[state]
 	kick    chan struct{}
 
-	seen      atomic.Int64 // requests since start
-	refusals  atomic.Int64 // blocked or challenged since start
-	autoUntil atomic.Int64 // unix time until which a spike keeps the level raised
+	seen atomic.Int64 // requests since start
+
+	noClientIP atomic.Bool  // the proxy did not say who sent the latest request
+	refusals   atomic.Int64 // blocked or challenged since start
+	autoUntil  atomic.Int64 // unix time until which a spike keeps the level raised
 
 	warnIP sync.Once
 }
@@ -177,6 +179,7 @@ type request struct {
 	client challenge.Client
 	passed int // 0 unknown, 1 valid pass, -1 none
 	skip   map[string]bool
+	except []int // managed rules that do not apply
 	tx     *managed.Tx
 	onResp []func(status int)
 
@@ -362,10 +365,14 @@ func (e *Engine) origin(r *http.Request) (ip netip.Addr, tls bool, err error) {
 		}
 		ip = a.Unmap().WithZone("")
 		if !e.cfg.Trusted(ip) {
-			return ip, tls, nil
+			break
 		}
 	}
-	if strings.TrimSpace(chain[0]) == "" {
+	missing := strings.TrimSpace(chain[0]) == ""
+	if e.noClientIP.Load() != missing {
+		e.noClientIP.Store(missing)
+	}
+	if missing {
 		e.warnIP.Do(func() {
 			slog.Warn("proxy tidak mengirim alamat pengunjung; semua pengunjung akan terlihat sebagai satu IP",
 				"header", e.cfg.ClientIPHeader)
@@ -420,6 +427,7 @@ func (e *Engine) evaluate(rq *request) *verdict {
 			for _, p := range rule.Skip {
 				rq.skip[p] = true
 			}
+			rq.except = append(rq.except, rule.SkipRules...)
 			continue
 		}
 		if v := e.act(rq, &verdict{action: rule.Action, source: "rule", id: rule.ID, name: rule.Name}); v != nil {
@@ -579,6 +587,7 @@ func (e *Engine) botRules(rq *request) *verdict {
 
 func (e *Engine) managed(rq *request) *verdict {
 	rq.tx = rq.waf().Begin(rq.ray)
+	rq.tx.Exclude(rq.except)
 	res, err := rq.tx.Request(rq.Req, rq.IP, rq.Host)
 	if err != nil {
 		if !errors.Is(err, managed.ErrBody) {
