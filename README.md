@@ -270,7 +270,11 @@ cd .. && make ui build    # dashboard baru, lalu binary-nya
 | `web` | Dashboard: React, Tailwind, shadcn/ui |
 | `deploy` | Installer, unit systemd, contoh nginx |
 
-## Komponen pihak ketiga
+## Lisensi
+
+SENOPATI berlisensi [MIT](LICENSE).
+
+### Komponen pihak ketiga
 
 Managed rules memakai [Coraza](https://github.com/corazawaf/coraza) dan [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), keduanya berlisensi Apache 2.0. Teks lisensi modul Go disertakan di setiap paket rilis (`LISENSI.txt`).
 
