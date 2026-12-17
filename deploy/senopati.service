@@ -1,0 +1,33 @@
+[Unit]
+Description=SENOPATI Web Application Firewall
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/senopati -config /etc/senopati/config.yaml
+Restart=always
+RestartSec=2
+DynamicUser=yes
+StateDirectory=senopati
+StateDirectoryMode=0700
+RuntimeDirectory=senopati
+RuntimeDirectoryMode=0755
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
