@@ -16,16 +16,22 @@ Satu binary, tanpa Redis atau database terpisah.
 
 | Fitur | Keterangan |
 |---|---|
-| Managed rules | OWASP Core Rule Set 4: SQL injection, XSS, LFI, RCE, Log4Shell, scanner. Mode blokir, catat saja, atau mati |
+| Halaman pembuka | Setiap browser melihat "Protected by SENOPATI" dulu sebelum masuk ke situs. Tidak bisa dimatikan |
+| Managed rules | OWASP Core Rule Set 4: SQL injection, XSS, LFI, RCE, Log4Shell, scanner. Mode blokir, catat saja, atau mati, dan tiap kelompok rule bisa dimatikan sendiri |
 | Rule kustom | Bahasa ekspresi yang mengikuti Cloudflare, dengan aksi blokir, challenge, catat, lewati, izinkan |
 | Rate limit | Sliding window per IP, host, path, header, cookie, negara, ASN. Bisa menghitung respons tertentu saja (misalnya login gagal) |
 | Bot | Skor 1 sampai 99, verifikasi Googlebot dan lainnya lewat reverse DNS, kontrol crawler AI |
 | Challenge | Proof of work di browser, seperti Anubis. Izin terikat ke IP, browser, dan host |
-| Mode sedang diserang | Satu tombol, semua pengunjung harus lolos challenge |
+| Mode sedang diserang | Satu tombol, atau otomatis saat trafik melonjak. Semua klien harus lolos challenge |
 | Akses IP | Izinkan atau blokir IP, CIDR, ASN, negara. List IP bisa diambil dari URL |
 | Ban otomatis | IP yang berulang kali diblokir ditolak langsung |
+| Banyak situs | Ditambah dan diubah dari dashboard, dengan tingkat keamanan dan mode managed rules sendiri-sendiri |
+| Header dan hotlink | HSTS, nosniff, anti-iframe, Referrer-Policy, sembunyikan identitas server, tolak media yang disematkan situs lain |
+| Notifikasi | Telegram, Discord, Slack, atau webhook saat ada serangan atau ban |
+| Uji request | Lihat rule mana yang akan menahan sebuah request tanpa mengirimnya |
+| Riwayat | Setiap perubahan tercatat dan bisa dikembalikan |
 | Pemeriksaan respons | Mencegah pesan error database dan kode sumber bocor (opsional) |
-| Dashboard | Grafik, pencarian event, dan semua pengaturan. Perubahan langsung aktif |
+| Dashboard | Grafik, pencarian event, ekspor CSV, dan semua pengaturan. Tema terang dan gelap, bisa dipakai di HP |
 | Integrasi | API JSON, metrik Prometheus di `/metrics`, log event |
 
 ## Pasang
@@ -36,7 +42,7 @@ Butuh Go 1.27 untuk build.
 make build
 sudo install bin/senopati /usr/local/bin/
 sudo install -D -m 644 config.example.yaml /etc/senopati/config.yaml
-sudo nano /etc/senopati/config.yaml          # isi sites: host dan alamat aplikasi
+sudo nano /etc/senopati/config.yaml          # isi situs pertama: host dan alamat aplikasi
 
 sudo install -m 644 deploy/senopati.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -72,6 +78,16 @@ docker build -t senopati .
 docker run -d --network host -v ./config.yaml:/etc/senopati/config.yaml:ro -v senopati:/var/lib/senopati senopati
 ```
 
+## Halaman pembuka
+
+Kunjungan pertama setiap browser menampilkan logo dan tulisan "Protected by SENOPATI" sekitar 1,5 sampai 2 detik, sambil memeriksa browser di latar belakang. Setelah itu pengunjung diteruskan ke halaman yang dituju dan tidak melihatnya lagi selama sehari. Lamanya bisa diubah di **Bot & serangan**, tapi halamannya tidak bisa dimatikan.
+
+Yang perlu diketahui:
+
+- Pengunjung harus mengaktifkan JavaScript dan cookie.
+- Mesin pencari, bot lain, aplikasi mobile, API, webhook, gambar, dan request POST tidak melihat halaman ini. Mereka tetap diperiksa oleh aturan lainnya.
+- Status HTTP-nya 403, supaya tidak tersimpan di cache atau dikira isi situs. Alat pemantau yang menyamar sebagai browser perlu diubah user agent-nya.
+
 ## Minggu pertama
 
 1. Set **Managed rules** ke **Catat saja**.
@@ -97,7 +113,7 @@ any(http.request.headers["x-api-key"][*] eq "rahasia")
 
 Path dinormalisasi dulu, jadi `/%61dmin` dan `//x/../admin` tetap terbaca `/admin`. Daftar field ada di form rule pada dashboard.
 
-Urutan pemeriksaan: akses IP, ban, rule kustom, rate limit, bot dan tingkat keamanan, lalu managed rules.
+Urutan pemeriksaan: akses IP, ban, rule kustom, rate limit, bot dan tingkat keamanan, lalu managed rules. Halaman pembuka tampil setelah semuanya lolos.
 
 ## Batasan
 
@@ -109,7 +125,17 @@ Urutan pemeriksaan: akses IP, ban, rule kustom, rate limit, bot dan tingkat keam
 
 ## Ganti branding
 
-Nama, cookie, dan header ada di [`internal/brand/brand.go`](internal/brand/brand.go), logo di `internal/brand/assets/`. Warna halaman challenge ada di `internal/engine/pages/style.css`, warna dashboard di `internal/admin/ui/style.css`.
+Nama, cookie, dan header ada di [`internal/brand/brand.go`](internal/brand/brand.go), logo di `internal/brand/assets/`. Warna halaman challenge ada di `internal/engine/pages/style.css`, warna dashboard di `web/src/index.css`.
+
+## Mengubah dashboard
+
+Kode dashboard ada di `web/`, dibuat dengan React, Tailwind, dan [shadcn/ui](https://ui.shadcn.com). Hasil build-nya ikut di-commit, jadi `make build` tidak butuh Node.
+
+```sh
+cd web && npm ci
+npm run dev        # pengembangan, meneruskan /api ke SENOPATI di 127.0.0.1:8924
+cd .. && make ui build
+```
 
 ## Komponen pihak ketiga
 

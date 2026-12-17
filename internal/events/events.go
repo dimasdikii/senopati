@@ -381,6 +381,13 @@ func (s *Store) ListAudit(ctx context.Context) ([]Audit, error) {
 	return out, rows.Err()
 }
 
+// LastPolicy returns the most recently stored policy, or "".
+func (s *Store) LastPolicy(ctx context.Context) string {
+	var p string
+	s.db.QueryRowContext(ctx, `SELECT policy FROM audit WHERE policy<>'' ORDER BY id DESC LIMIT 1`).Scan(&p)
+	return p
+}
+
 // AuditPolicy returns the policy stored with an entry.
 func (s *Store) AuditPolicy(ctx context.Context, id int64) (string, error) {
 	var p string

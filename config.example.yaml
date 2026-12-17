@@ -14,6 +14,8 @@ data_dir: /var/lib/senopati
 trusted_proxies: [127.0.0.0/8, "::1/128"]
 client_ip_header: X-Real-IP
 
+# Situs awal. Begitu situs disimpan lewat dashboard, daftar di dashboard yang
+# berlaku dan bagian ini tidak dibaca lagi.
 sites:
   - hosts: [example.com, www.example.com]
     upstream: http://127.0.0.1:3000

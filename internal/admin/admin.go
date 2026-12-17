@@ -101,6 +101,9 @@ func (s *Server) Handler() http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, "/assets/") { // file names carry a content hash
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		// Custom headers cannot be sent cross-site without a preflight, which is never granted.
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") == "" && r.Header.Get("Authorization") == "" {
 			fail(w, http.StatusForbidden, errors.New("header X-Requested-With wajib ada"))
@@ -255,6 +258,12 @@ func (s *Server) putPolicy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, err)
 	default:
 		if changes := policy.Diff(old, in.Policy); len(changes) > 0 {
+			// The first change, or one after a manual edit of the file, must be reversible too.
+			var last policy.Policy
+			if json.Unmarshal([]byte(s.events.LastPolicy(r.Context())), &last) != nil || len(policy.Diff(&last, old)) > 0 {
+				before, _ := json.Marshal(old)
+				s.audit(r, "Pengaturan sebelum perubahan berikutnya", string(before))
+			}
 			snapshot, _ := json.Marshal(in.Policy)
 			s.audit(r, strings.Join(changes, "; "), string(snapshot))
 		}
