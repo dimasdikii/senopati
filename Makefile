@@ -16,7 +16,7 @@ package:
 	for a in amd64 arm64; do \
 		d=dist/senopati-linux-$$a && mkdir -p $$d && \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "-s -w -X senopati/internal/brand.Version=$(VERSION)" -o $$d/senopati ./cmd/senopati && \
-		cp deploy/install.sh deploy/senopati.service deploy/nginx.conf config.example.yaml dist/LISENSI.txt $$d/ && \
+		cp deploy/install.sh deploy/senopati.service deploy/nginx.conf config.example.yaml LICENSE dist/LISENSI.txt $$d/ && \
 		tar -C dist --owner=0 --group=0 -czf $$d.tar.gz senopati-linux-$$a && rm -r $$d || exit 1; \
 	done
 	cp deploy/install.sh dist/ && rm dist/LISENSI.txt
