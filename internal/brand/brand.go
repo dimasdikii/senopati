@@ -6,10 +6,10 @@ package brand
 import _ "embed"
 
 const (
-	Name    = "SENOPATI"
+	Name    = "SENOPATI WAF"
 	Slug    = "senopati"
 	Tagline = "Web Application Firewall"
-	URL     = "https://senopati.id"
+	URL     = "https://waf.senopati.id"
 
 	// EnvPrefix is prepended to every environment variable the program reads.
 	EnvPrefix = "SENOPATI_"

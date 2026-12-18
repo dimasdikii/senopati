@@ -80,7 +80,7 @@ func TestEmail(t *testing.T) {
 	if m.Header.Get("Bcc") != "" {
 		t.Error("text became a header")
 	}
-	if s, _ := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); !strings.HasPrefix(s, "SENOPATI: Laporan mingguan · 1 Des") {
+	if s, _ := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); !strings.HasPrefix(s, "SENOPATI WAF: Laporan mingguan · 1 Des") {
 		t.Errorf("subject %q", s)
 	}
 	_, body, _ := strings.Cut(data, "\r\n\r\n")

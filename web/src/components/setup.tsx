@@ -56,10 +56,10 @@ export function Setup() {
         ? [{ state: "done", title: "Aplikasi bisa dihubungi" } as Item]
         : []),
     visited
-      ? { state: "done", title: "Pengunjung sudah lewat SENOPATI" }
+      ? { state: "done", title: "Pengunjung sudah lewat SENOPATI WAF" }
       : {
           state: "todo",
-          title: "Arahkan nginx ke SENOPATI",
+          title: "Arahkan nginx ke SENOPATI WAF",
           text: "Belum ada request yang masuk, jadi situs Anda belum terlindungi.",
           action: policy.sites.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => setNginx(true)}>

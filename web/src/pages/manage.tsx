@@ -26,7 +26,7 @@ export function SitesPage() {
   const [nginx, setNginx] = useState<Site>()
   return (
     <>
-      <PageHeader title="Situs" description="Host yang dilindungi dan aplikasi di belakangnya. Setiap host juga perlu diarahkan ke SENOPATI di nginx.">
+      <PageHeader title="Situs" description="Host yang dilindungi dan aplikasi di belakangnya. Setiap host juga perlu diarahkan ke SENOPATI WAF di nginx.">
         <Button onClick={() => setEdit({ site: blankSite, index: -1 })}>
           <PlusIcon data-icon="inline-start" />
           Tambah situs
@@ -129,7 +129,7 @@ function SiteForm({ site, index, onClose, onSaved }: { site: Site; index: number
       }
     >
       <TextField label="Host" required value={hosts} onValue={setHosts} placeholder="example.com, www.example.com" hint="Dipisah koma. Bisa memakai *.example.com, atau * untuk semua host lain." />
-      <TextField label="Alamat aplikasi" required value={s.upstream} onValue={(upstream) => set({ upstream })} hint="http://, https://, atau unix:/path/ke.sock. Jangan arahkan ke port nginx yang meneruskan ke SENOPATI, nanti berputar terus." />
+      <TextField label="Alamat aplikasi" required value={s.upstream} onValue={(upstream) => set({ upstream })} hint="http://, https://, atau unix:/path/ke.sock. Jangan arahkan ke port nginx yang meneruskan ke SENOPATI WAF, nanti berputar terus." />
       <UpstreamCheck site={{ ...s, hosts: words(hosts) }} />
       {s.upstream.startsWith("https:") && <SwitchField label="Terima sertifikat apa pun" hint="Untuk aplikasi dengan sertifikat self-signed." checked={s.insecure_skip_verify} onValue={(insecure_skip_verify) => set({ insecure_skip_verify })} />}
       <Columns className="lg:grid-cols-2">
@@ -481,7 +481,7 @@ export function SystemPage() {
       const next = normalize(JSON.parse(await f.text()) as Policy)
       await save((p) => void Object.assign(p, next), "Pengaturan diimpor.")
     } catch (e) {
-      toast.error(e instanceof SyntaxError || e instanceof TypeError ? "File ini bukan ekspor pengaturan SENOPATI." : (e as Error).message)
+      toast.error(e instanceof SyntaxError || e instanceof TypeError ? "File ini bukan ekspor pengaturan SENOPATI WAF." : (e as Error).message)
     }
   }
   return (

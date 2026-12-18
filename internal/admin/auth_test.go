@@ -72,7 +72,7 @@ func TestAccounts(t *testing.T) {
 	// The second factor needs the password, then a code.
 	want(422, "POST", "/api/me/totp", `{"password":"salah"}`, budi...)
 	want(409, "PUT", "/api/me/totp", `{"code":"123456"}`, budi...)
-	if b := want(200, "POST", "/api/me/totp", `{"password":"`+pw+`"}`, budi...); !strings.Contains(b, "otpauth://totp/SENOPATI:budi?") {
+	if b := want(200, "POST", "/api/me/totp", `{"password":"`+pw+`"}`, budi...); !strings.Contains(b, "otpauth://totp/SENOPATI%20WAF:budi?") {
 		t.Error(b)
 	}
 	want(422, "PUT", "/api/me/totp", `{"code":"abc"}`, budi...)

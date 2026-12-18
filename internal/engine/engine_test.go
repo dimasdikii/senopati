@@ -462,10 +462,10 @@ func TestWelcomePage(t *testing.T) {
 	gated := func(want bool, name, method, path string, opts ...opt) {
 		t.Helper()
 		resp, body := f.do(method, path, "", opts...)
-		if got := strings.Contains(body, "Protected by SENOPATI"); got != want || (f.last == nil) != want {
+		if got := strings.Contains(body, "Protected by "+brand.Name); got != want || (f.last == nil) != want {
 			t.Errorf("%s: page shown %v, want %v (status %d)", name, got, want, resp.StatusCode)
 		}
-		if want && !strings.Contains(body, `href="https://senopati.id"`) {
+		if want && !strings.Contains(body, `href="`+brand.URL+`"`) {
 			t.Errorf("%s: no link", name)
 		}
 		if !strings.HasPrefix(resp.Header.Get(brand.ProtectedHeader), brand.Name) {

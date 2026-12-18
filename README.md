@@ -1,21 +1,21 @@
 <p align="center"><img src="internal/brand/assets/logo.png" width="120" alt=""></p>
 
-<h1 align="center">SENOPATI</h1>
+<h1 align="center">SENOPATI WAF</h1>
 
 <p align="center">
   Web Application Firewall untuk situs di belakang nginx.<br>
-  <a href="https://senopati.id">senopati.id</a> ·
+  <a href="https://waf.senopati.id">waf.senopati.id</a> ·
   <a href="#mulai-cepat">Mulai cepat</a> ·
   <a href="#fitur">Fitur</a> ·
   <a href="#api">API</a>
 </p>
 
-![Dashboard SENOPATI: jumlah request, grafik request yang dihentikan, alasan dan IP teratas](docs/ringkasan.png)
+![Dashboard SENOPATI WAF: jumlah request, grafik request yang dihentikan, alasan dan IP teratas](docs/ringkasan.png)
 
-SENOPATI memeriksa setiap request sebelum sampai ke aplikasi Anda. Serangan seperti SQL injection dan XSS diblokir, bot disaring, dan trafik berlebihan dibatasi. Semuanya diatur dari dashboard, tanpa mengubah kode aplikasi.
+SENOPATI WAF memeriksa setiap request sebelum sampai ke aplikasi Anda. Serangan seperti SQL injection dan XSS diblokir, bot disaring, dan trafik berlebihan dibatasi. Semuanya diatur dari dashboard, tanpa mengubah kode aplikasi.
 
 ```
-pengunjung ──HTTPS──▶ nginx ──▶ SENOPATI ──▶ aplikasi
+pengunjung ──HTTPS──▶ nginx ──▶ SENOPATI WAF ──▶ aplikasi
                                    │
                                    └─ dashboard (127.0.0.1:8924)
 ```
@@ -34,7 +34,7 @@ curl -fsSL https://github.com/dimasdikii/senopati/releases/latest/download/insta
 
 Installer menanyakan domain dan alamat aplikasi, memeriksa checksum unduhan, lalu menjalankan layanannya. Config nginx Anda tidak diubah.
 
-**2. Arahkan nginx ke SENOPATI**
+**2. Arahkan nginx ke SENOPATI WAF**
 
 ```nginx
 location / {
@@ -106,7 +106,7 @@ Pemeriksaan berjalan berurutan dan berhenti begitu request ditolak:
 
 ### Halaman pembuka
 
-![Halaman pembuka bertuliskan Protected by SENOPATI](docs/halaman-pembuka.png)
+![Halaman pembuka bertuliskan Protected by SENOPATI WAF](docs/halaman-pembuka.png)
 
 Pada kunjungan pertama, browser melihat halaman ini sekitar 1,5 sampai 2 detik sambil diperiksa di latar belakang. Setelah itu pengunjung diteruskan ke halaman yang dituju, dan tidak melihatnya lagi selama sehari. Masa berlakunya bisa diubah di **Bot & serangan**.
 
@@ -240,7 +240,7 @@ sudo SENOPATI_HOST=example.com SENOPATI_UPSTREAM=http://127.0.0.1:3000 ./senopat
 
 ## Batasan
 
-- **Serangan yang memenuhi bandwidth** harus ditahan oleh penyedia server atau jaringan di depannya. SENOPATI bukan CDN.
+- **Serangan yang memenuhi bandwidth** harus ditahan oleh penyedia server atau jaringan di depannya. SENOPATI WAF bukan CDN.
 - **Challenge menyaring bot sederhana, bukan semua bot.** Penyerang yang menjalankan browser asli bisa lolos, tapi rate limit dan managed rules tetap berlaku untuknya.
 - **Sidik jari TLS (JA3/JA4) tidak tersedia**, karena TLS berakhir di nginx.
 - **Penghitung rate limit dan ban ada di memori.** Keduanya hilang saat restart dan tidak dibagi antar server.
@@ -256,7 +256,7 @@ make package              # paket rilis di dist/
 make test                 # semua tes, jalankan npm ci di web/ dulu
 
 cd web && npm ci          # sekali saja
-npm run dev               # dashboard dengan muat ulang otomatis, memakai SENOPATI di 127.0.0.1:8924
+npm run dev               # dashboard dengan muat ulang otomatis, memakai SENOPATI WAF di 127.0.0.1:8924
 cd .. && make ui build    # dashboard baru, lalu binary-nya
 ```
 
@@ -272,7 +272,7 @@ cd .. && make ui build    # dashboard baru, lalu binary-nya
 
 ## Lisensi
 
-SENOPATI berlisensi [MIT](LICENSE).
+SENOPATI WAF berlisensi [MIT](LICENSE).
 
 ### Komponen pihak ketiga
 

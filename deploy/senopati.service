@@ -1,5 +1,5 @@
 [Unit]
-Description=SENOPATI Web Application Firewall
+Description=SENOPATI WAF (Web Application Firewall)
 After=network-online.target
 Wants=network-online.target
 

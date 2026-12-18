@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pasang atau perbarui SENOPATI di server Linux dengan systemd.
+# Pasang atau perbarui SENOPATI WAF di server Linux dengan systemd.
 #
 #   sudo ./install.sh              dari folder paket rilis
 #   sudo ./install.sh --uninstall  hapus program, data tetap disimpan
@@ -23,7 +23,7 @@ if [ "${1:-}" = --uninstall ]; then
 	systemctl disable --now senopati 2>/dev/null || true
 	rm -f "$BIN" "$UNIT"
 	systemctl daemon-reload
-	say "SENOPATI dihapus. Arahkan nginx kembali ke aplikasi Anda."
+	say "SENOPATI WAF dihapus. Arahkan nginx kembali ke aplikasi Anda."
 	say "Config dan data masih ada di $ETC dan /var/lib/senopati."
 	exit 0
 fi
@@ -122,7 +122,7 @@ if ! healthy; then
 		systemctl restart senopati
 		die "versi baru tidak mau jalan, versi lama sudah dikembalikan."
 	fi
-	die "SENOPATI tidak mau jalan. Lihat pesan di atas."
+	die "SENOPATI WAF tidak mau jalan. Lihat pesan di atas."
 fi
 
 say ""
@@ -130,7 +130,7 @@ say "$("$BIN" version) sudah berjalan."
 [ -z "$old" ] || { say "Pembaruan selesai. Pengaturan Anda tidak berubah."; exit 0; }
 say ""
 say "Langkah berikutnya:"
-say "1. Arahkan nginx ke SENOPATI. Contoh untuk domain Anda: $ETC/nginx-contoh.conf"
+say "1. Arahkan nginx ke SENOPATI WAF. Contoh untuk domain Anda: $ETC/nginx-contoh.conf"
 say "2. Dari komputer Anda, buka jalur ke dashboard:"
 say "     ssh -L 8924:127.0.0.1:8924 $(id -un "${SUDO_UID:-0}")@$(hostname)"
 say "   lalu buka http://localhost:8924"

@@ -109,7 +109,7 @@ function Login({ onDone }: { onDone: () => void }) {
       <Card className="w-full max-w-sm">
         <CardHeader className="justify-items-center text-center">
           <img src="/logo.png" alt="" className="mb-2 size-16" />
-          <CardTitle className="text-lg tracking-widest">SENOPATI</CardTitle>
+          <CardTitle className="text-lg tracking-widest">SENOPATI WAF</CardTitle>
           <CardDescription>Web Application Firewall</CardDescription>
         </CardHeader>
         <CardContent>
